@@ -1,0 +1,29 @@
+# Python 3.11 or 3.12, Linux x86_64, NVIDIA GPU (24 GB+ recommended for all 31M rows)
+# CUDA 12 driver >= 525.60.13. For CUDA 13 (driver >= 580.65.06) swap -cu12 for -cu13.
+--extra-index-url=https://pypi.nvidia.com
+
+# CUDA-X libraries (RAPIDS 26.10)
+cudf-cu12==26.10.*
+cuml-cu12==26.10.*
+cugraph-cu12==26.10.*
+cuvs-cu12==26.10.*
+cuopt-cu12==26.10.*
+
+# NVIDIA Kumo: client for the Kumo-Relational NIM (Kumo-Forecast runs from its own environment, see notebook 05)
+structured-data-models-client[relational]
+
+# Models via NIM, docs, data
+openai>=1.40
+requests
+pypdfium2
+reportlab
+pillow
+duckdb>=1.1
+pyarrow
+kaggle
+matplotlib
+jupyterlab
+
+# Optional: notebook 01's Polars GPU section (match -cu12 / -cu13 to your CUDA version)
+# polars
+# cudf-polars-cu12==26.10.*

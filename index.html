@@ -1,0 +1,541 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Merchandising Agent</title>
+<style>
+:root{
+  --bg:#07090a; --panel:#0f1417; --panel2:#151b1e; --line:#232c30;
+  --text:#eaf0ed; --muted:#8e9c96; --dim:#5f6c67;
+  --green:#76b900; --green2:#a3e635; --blue:#4da3ff; --amber:#ffb020; --red:#ff5d5d; --violet:#a78bfa;
+  --r:16px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{font-size:clamp(13px,.86vw,19px)}
+body{background:var(--bg);color:var(--text);font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;line-height:1.45;min-height:100vh;overflow-x:hidden;
+  background-image:radial-gradient(1200px 500px at 15% -10%,rgba(118,185,0,.10),transparent 60%),radial-gradient(900px 500px at 100% 0%,rgba(77,163,255,.07),transparent 60%)}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
+.app{max-width:120rem;margin:0 auto;padding:1.2rem 1.6rem 1.6rem;display:grid;gap:1rem}
+
+/* header */
+.top{display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap}
+.brand{display:flex;gap:.7rem;align-items:center;color:var(--muted);font-size:1rem}
+.brand b{color:var(--text);font-weight:650;letter-spacing:.2px}
+.logo{width:1rem;height:1rem;border-radius:.3rem;background:var(--green);box-shadow:0 0 1.3rem var(--green)}
+.pills{display:flex;gap:.6rem;flex-wrap:wrap}
+.pill{font-size:.72rem;letter-spacing:.09em;text-transform:uppercase;border:1px solid var(--line);border-radius:99px;padding:.32rem .75rem;color:var(--muted)}
+.pill.sample{color:var(--amber);border-color:#46371a;background:#1c1607}
+.live{display:inline-block;width:.5rem;height:.5rem;border-radius:50%;background:var(--green);margin-right:.45rem;box-shadow:0 0 .6rem var(--green);animation:pulse 2s infinite}
+
+/* ask bar */
+.ask{display:flex;gap:1rem;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:1rem 1.2rem;border-radius:var(--r);background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line)}
+.q{display:flex;align-items:baseline;gap:.9rem;flex:1;min-width:18rem}
+.qlabel{font-size:.7rem;letter-spacing:.12em;text-transform:uppercase;color:var(--green);white-space:nowrap}
+.qtext{font-size:1.45rem;font-weight:600;letter-spacing:-.01em;min-height:1.9rem}
+.caret{display:inline-block;width:.12rem;height:1.5rem;background:var(--green);margin-left:.15rem;vertical-align:-.25rem;animation:blink 1s steps(2) infinite}
+.ctrl{display:flex;gap:.55rem;align-items:center;flex-wrap:wrap}
+.btn{border:1px solid var(--line);background:var(--panel2);border-radius:.8rem;padding:.6rem .95rem;font-size:.9rem;transition:.15s}
+.btn:hover{border-color:#3a464b;background:#1b2327}
+.btn.primary{background:var(--green);color:#0a1100;border-color:var(--green);font-weight:700;padding:.65rem 1.3rem}
+.btn.primary:hover{background:var(--green2)}
+.toggle{display:flex;gap:.4rem;align-items:center;color:var(--muted);font-size:.82rem;user-select:none;cursor:pointer}
+.toggle input{accent-color:var(--green)}
+
+/* rail */
+.rail{display:grid;grid-template-columns:repeat(7,1fr);gap:.6rem}
+.node{position:relative;text-align:left;padding:.75rem .85rem .9rem;border-radius:.95rem;background:var(--panel);border:1px solid var(--line);overflow:hidden;transition:.25s;min-height:6.2rem}
+.node:hover{border-color:#37434a}
+.node .nn{display:flex;align-items:center;gap:.5rem;font-size:.7rem;letter-spacing:.1em;color:var(--dim);text-transform:uppercase}
+.node .dot{width:1.25rem;height:1.25rem;border-radius:50%;border:1px solid var(--line);display:grid;place-items:center;font-size:.68rem;color:var(--muted);transition:.25s}
+.node h3{font-size:1.02rem;margin:.35rem 0 .15rem;font-weight:620;letter-spacing:-.005em}
+.node .nl{font-size:.74rem;color:var(--muted)}
+.node .nb{position:absolute;left:0;bottom:0;height:.2rem;width:0;background:var(--green)}
+.node .st{position:absolute;right:.7rem;top:.75rem;font-size:.66rem;color:var(--dim)}
+.node.run{border-color:var(--green);background:linear-gradient(180deg,#14200b,var(--panel));box-shadow:0 0 0 1px rgba(118,185,0,.25),0 0 2rem rgba(118,185,0,.10)}
+.node.run .dot{background:var(--green);border-color:var(--green);color:#071000}
+.node.run .nb{width:100%;transition:width var(--dur,8s) linear}
+.node.done .dot{background:#1b2a0c;border-color:#3f6200;color:var(--green)}
+.node.done .nb{width:100%;background:#3f6200}
+.node.done .st{color:var(--green)}
+
+/* main */
+.main{display:grid;grid-template-columns:minmax(0,1fr) 22rem;gap:1rem;align-items:start}
+.card{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:var(--r)}
+.stage{padding:1.2rem 1.3rem 1.3rem;min-height:34rem;display:flex;flex-direction:column;gap:1rem}
+.sh{display:flex;gap:1rem;align-items:flex-start}
+.sbadge{font-size:2.3rem;font-weight:700;color:var(--green);letter-spacing:-.03em;line-height:1;min-width:3.4rem}
+.sh h2{font-size:1.55rem;letter-spacing:-.02em;font-weight:650;line-height:1.15}
+.sh p{color:var(--muted);margin-top:.2rem;max-width:46rem}
+.libs{margin-left:auto;display:flex;gap:.4rem;flex-wrap:wrap;justify-content:flex-end;max-width:20rem}
+.lib{font-size:.74rem;font-weight:620;padding:.28rem .6rem;border-radius:.5rem;background:#17240a;border:1px solid #2f4a0b;color:#b7e65a;white-space:nowrap}
+.viz{flex:1;min-height:21rem;position:relative}
+.insight{border-left:.2rem solid var(--green);padding:.55rem .9rem;background:rgba(118,185,0,.06);border-radius:0 .6rem .6rem 0;font-size:1.12rem;min-height:2.6rem;opacity:0;transition:opacity .6s}
+.insight.in{opacity:1}
+.insight b{color:var(--green2)}
+.side{display:grid;gap:1rem}
+.side .card{padding:1rem 1.1rem}
+.ch{font-size:.7rem;letter-spacing:.12em;text-transform:uppercase;color:var(--dim);margin-bottom:.6rem}
+.metrics{display:grid;grid-template-columns:1fr 1fr;gap:.7rem}
+.metrics .ch{grid-column:1/-1;margin:0}
+.m b{display:block;font-size:1.7rem;letter-spacing:-.02em;font-weight:680;font-variant-numeric:tabular-nums}
+.m span{font-size:.74rem;color:var(--muted)}
+pre{font:.78rem/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#cfe3b0;white-space:pre-wrap;word-break:break-word;min-height:4.6rem}
+pre .c{color:var(--dim)}
+#log{font:.74rem/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;display:grid;gap:.15rem;min-height:9.5rem;max-height:9.5rem;overflow:hidden;align-content:end}
+.ln{color:#aab8b2;animation:in .4s both}
+.ln .ts{color:var(--dim);margin-right:.5rem}
+.ln.ok{color:var(--green2)}
+
+/* reveal helpers */
+.rv{opacity:0;transform:translateY(.6rem);transition:opacity .5s,transform .5s}
+.rv.in{opacity:1;transform:none}
+.instant *{transition:none!important;animation:none!important}
+.devfocus .top,.devfocus .ask,.devfocus .rail{display:none}
+@keyframes blink{50%{opacity:0}}
+@keyframes pulse{50%{opacity:.35}}
+@keyframes in{from{opacity:0;transform:translateY(.3rem)}to{opacity:1;transform:none}}
+@keyframes ring{0%{r:7;opacity:.9}100%{r:22;opacity:0}}
+
+/* shared viz bits */
+.grid2{display:grid;gap:1rem;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr)}
+.inner{padding:.9rem 1rem;background:#0c1113;border:1px solid var(--line);border-radius:.9rem}
+.stack{display:grid;gap:.8rem;align-content:start}
+.stat{padding:.8rem 1rem;border-radius:.9rem;background:#0c1113;border:1px solid var(--line)}
+.stat .sl{font-size:.72rem;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+.stat b{display:block;font-size:2.3rem;font-weight:700;letter-spacing:-.03em;font-variant-numeric:tabular-nums;line-height:1.1;margin:.15rem 0}
+.stat em{font-style:normal;color:var(--muted);font-size:.82rem}
+.neg{color:var(--red)}.pos{color:var(--blue)}.grn{color:var(--green2)}
+.legend{display:flex;gap:1rem;align-items:center;flex-wrap:wrap;font-size:.82rem;color:var(--muted);margin-bottom:.4rem}
+.legend i{display:inline-block;width:1.2rem;height:.22rem;border-radius:9px;background:var(--c);margin-right:.35rem;vertical-align:middle}
+.legend .note{margin-left:auto;color:var(--dim);font-size:.74rem}
+.chart{width:100%;height:auto;display:block}
+.chart .grid{stroke:var(--line);stroke-width:1}
+.chart .ax{fill:var(--dim);font-size:11px}
+.chart .band{fill:rgba(255,93,93,.07)}
+.chart .bl{fill:#ff9a9a;font-size:11px;letter-spacing:.06em}
+.line{fill:none;stroke:var(--c);stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.line.draw{stroke-dasharray:1;stroke-dashoffset:1}
+.line.draw.go{stroke-dashoffset:0;transition:stroke-dashoffset 1.6s cubic-bezier(.3,.7,.2,1)}
+.fade{opacity:0}.fade.go{opacity:1;transition:opacity .9s}
+.chips{display:flex;flex-wrap:wrap;gap:.45rem}
+.chip{padding:.3rem .65rem;border-radius:.55rem;border:1px solid var(--line);background:#141b1e;font-size:.88rem}
+.chip.new{border-color:#3f6200;background:#16240a;color:#c6f26a}
+.chip.syn{border-color:#2c4660;background:#0f1c29;color:#9ccaff}
+.muted{color:var(--muted)}.sm{font-size:.82rem}
+h4{font-size:.74rem;letter-spacing:.1em;text-transform:uppercase;color:var(--dim);font-weight:600;margin-bottom:.55rem}
+
+/* hero */
+.hero{display:grid;place-items:center;text-align:center;min-height:21rem;gap:1.2rem;align-content:center}
+.hero h1{font-size:2.7rem;letter-spacing:-.03em;line-height:1.1;max-width:44rem}
+.hero h1 span{color:var(--green)}
+.hero p{color:var(--muted);max-width:38rem;font-size:1.1rem}
+.facts{display:flex;gap:2.2rem;justify-content:center;flex-wrap:wrap}
+.facts div b{display:block;font-size:2rem;letter-spacing:-.02em}
+.facts div span{font-size:.78rem;color:var(--dim);text-transform:uppercase;letter-spacing:.1em}
+
+/* step-specific */
+.defs{display:grid;grid-template-columns:1fr 6rem 1.5fr;gap:.8rem;align-items:center}
+.defs .arrow{display:grid;place-items:center;text-align:center;color:var(--green);font-size:.72rem;letter-spacing:.08em;text-transform:uppercase}
+.cmpbar{display:grid;grid-template-columns:7rem 1fr 4rem;gap:.7rem;align-items:center;margin:.5rem 0}
+.cmpbar .tr{height:1.1rem;border-radius:99px;background:#11181b;overflow:hidden}
+.cmpbar .fl{height:100%;width:0;border-radius:99px;transition:width 1.2s cubic-bezier(.3,.7,.2,1)}
+.cmpbar b{font-variant-numeric:tabular-nums}
+.pipe{display:flex;gap:.35rem;align-items:center;flex-wrap:wrap;margin-bottom:.9rem}
+.pn{padding:.4rem .7rem;border-radius:.6rem;border:1px solid var(--line);background:#0c1113;font-size:.8rem;color:var(--muted);transition:.3s;white-space:nowrap}
+.pn.on{border-color:#3f6200;background:#16240a;color:#c6f26a;box-shadow:0 0 1.2rem rgba(118,185,0,.18)}
+.pa{color:var(--dim)}
+.cands{position:relative}
+.cand{position:absolute;left:0;right:0;height:3.7rem;padding:.4rem .75rem;border-radius:.7rem;border:1px solid var(--line);background:#0c1113;transition:transform 1s cubic-bezier(.3,.7,.2,1),border-color .4s,background .4s;display:grid;grid-template-columns:1fr 8rem;gap:.8rem;align-items:center}
+.cand.best{border-color:#3f6200;background:#13200a}
+.cand>div:first-child{min-width:0}
+.cand .src{font-size:.7rem;color:var(--dim);font-family:ui-monospace,Menlo,monospace}
+.cand .tx{font-size:.84rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sc{display:grid;gap:.25rem}
+.sc div{display:flex;align-items:center;gap:.4rem;font-size:.66rem;color:var(--dim)}
+.sc i{display:block;height:.35rem;border-radius:9px;background:var(--blue);width:0;transition:width .9s}
+.sc i.rr{background:var(--green)}
+.cite{font-size:.72rem;color:#9ccaff;font-family:ui-monospace,Menlo,monospace}
+.answer li{margin:.45rem 0 0 1.1rem}
+.mapcard svg,.graphcard svg{width:100%;height:auto;display:block}
+.us{fill:#0f171a;stroke:#26333a;stroke-width:1.2}
+.sdot{transition:r .4s,fill .4s}
+.pulse{fill:none;stroke:var(--red);stroke-width:1.5;animation:ring 1.8s infinite}
+.lab{font-size:10px;fill:#c9d4cf}
+.arc{fill:none;stroke:var(--green2);stroke-width:2.2;stroke-linecap:round;stroke-dasharray:1;stroke-dashoffset:1;filter:drop-shadow(0 0 4px rgba(163,230,53,.6))}
+.arc.go{stroke-dashoffset:0;transition:stroke-dashoffset 1.2s ease}
+.node-c{transition:r 1.2s cubic-bezier(.3,.7,.2,1)}
+.kp4{display:grid;grid-template-columns:repeat(4,1fr);gap:.7rem;margin-bottom:.9rem}
+.kp4 .stat b{font-size:1.8rem}
+table.t{width:100%;border-collapse:collapse;font-size:.84rem}
+table.t td,table.t th{padding:.4rem .5rem;border-bottom:1px solid var(--line);text-align:left}
+table.t th{font-size:.68rem;letter-spacing:.08em;color:var(--dim);text-transform:uppercase;font-weight:600}
+table.t td:nth-child(n+3){text-align:right;font-variant-numeric:tabular-nums}
+table.t th:nth-child(n+3){text-align:right}
+.policy{display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.7rem}
+.agent{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:1rem}
+.tcall{display:grid;grid-template-columns:1.7rem 1fr;gap:.6rem;padding:.55rem .65rem;border-radius:.7rem;border:1px solid var(--line);background:#0c1113;margin-bottom:.5rem}
+.tcall .n{width:1.5rem;height:1.5rem;border-radius:50%;background:#16240a;border:1px solid #3f6200;color:var(--green2);display:grid;place-items:center;font-size:.72rem}
+.tcall code{font:.8rem ui-monospace,Menlo,monospace;color:#d9f59b}
+.tcall small{display:block;color:var(--dim);font-size:.72rem}
+.ans h5{font-size:.7rem;letter-spacing:.12em;text-transform:uppercase;color:var(--green);margin:.75rem 0 .15rem}
+.ans h5:first-child{margin-top:0}
+.ans p{font-size:.95rem;color:#dbe5e0;min-height:1.2rem}
+.fu{display:flex;gap:.45rem;flex-wrap:wrap;margin-top:.9rem}
+.fu button{border:1px solid #2c4660;background:#0f1c29;color:#9ccaff;border-radius:99px;padding:.35rem .8rem;font-size:.78rem}
+.fu button:hover{background:#142a40}
+@media (max-width:1100px){
+  .main{grid-template-columns:1fr}
+  .rail{grid-template-columns:repeat(4,1fr)}
+  .grid2,.agent,.defs{grid-template-columns:1fr}
+  .kp4{grid-template-columns:1fr 1fr}
+  .libs{display:none}
+}
+@media (max-width:640px){.rail{grid-template-columns:repeat(2,1fr)}.qtext{font-size:1.15rem}}
+.askbar{display:grid;gap:.7rem;padding:1rem 1.2rem;border-radius:var(--r);background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line)}
+.askrow{display:flex;gap:.6rem;align-items:center}
+.askrow label{font-size:.7rem;letter-spacing:.12em;text-transform:uppercase;color:var(--green);white-space:nowrap}
+.askrow input{flex:1;min-width:0;background:#0b1012;border:1px solid var(--line);border-radius:.8rem;color:var(--text);font:inherit;font-size:1.2rem;padding:.7rem .9rem;outline:none}
+.askrow input:focus{border-color:var(--green);box-shadow:0 0 0 3px rgba(118,185,0,.18)}
+.try{display:flex;gap:.45rem;flex-wrap:wrap;align-items:center}
+.try span{font-size:.72rem;color:var(--dim)}
+.qchip{border:1px solid #2c4660;background:#0f1c29;color:#9ccaff;border-radius:99px;padding:.32rem .8rem;font-size:.8rem;text-align:left}
+.qchip:hover{background:#142a40}
+.note{font-size:.74rem;color:var(--dim)}
+.tools{display:grid;grid-template-columns:repeat(8,1fr);gap:.5rem}
+.tool{padding:.55rem .7rem;border-radius:.8rem;border:1px solid var(--line);background:var(--panel);min-height:3.7rem;transition:.25s;opacity:.5}
+.tool b{display:block;font-size:.86rem;font-weight:620}
+.tool span{font-size:.68rem;color:var(--muted)}
+.tool em{float:right;font-style:normal;font-size:.68rem;color:var(--dim)}
+.tool.used{opacity:1;border-color:#3f6200}.tool.used em{color:var(--green)}
+.tool.run{opacity:1;border-color:var(--green);box-shadow:0 0 1.4rem rgba(118,185,0,.15)}
+.layout{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:1rem;align-items:start}
+.trace{display:grid;gap:.7rem}
+.tcard{border:1px solid var(--line);border-radius:var(--r);background:linear-gradient(180deg,var(--panel2),var(--panel));overflow:hidden;animation:in .4s both}
+.tcard.run{border-color:var(--green)}
+.thead{display:flex;gap:.6rem;align-items:center;padding:.7rem .9rem;cursor:pointer;flex-wrap:wrap}
+.tnum{width:1.6rem;height:1.6rem;border-radius:50%;display:grid;place-items:center;font-size:.76rem;border:1px solid #3f6200;background:#16240a;color:var(--green2);flex:none}
+.tcard.run .tnum{animation:pulse 1s infinite}
+.tname{font-weight:640}
+.targs{display:flex;gap:.3rem;flex-wrap:wrap;flex:1;min-width:6rem}
+.targs code{font:.72rem ui-monospace,Menlo,monospace;color:#d9f59b;background:#121a0c;border:1px solid #2a3d12;border-radius:.4rem;padding:.1rem .4rem}
+.ttime{font-size:.74rem;color:var(--muted);white-space:nowrap;margin-left:auto}
+.ttime b{color:var(--green2);font-weight:600}
+.tbody{padding:0 .9rem .8rem}
+.tcard.collapsed .tbody{display:none}
+.tfind{padding:.55rem .9rem;border-top:1px solid var(--line);font-size:.95rem;background:rgba(118,185,0,.05)}
+.tfind b{color:var(--green2)}
+.tcard.run .tfind{color:var(--muted);background:none}
+.side2{display:grid;gap:1rem;position:sticky;top:1rem}
+.panel{padding:1rem 1.1rem}
+.ptitle{font-size:.7rem;letter-spacing:.12em;text-transform:uppercase;color:var(--dim);margin-bottom:.6rem;display:flex;justify-content:space-between;align-items:center;gap:.5rem}
+.sample{font-size:.62rem;color:var(--amber);border:1px solid #46371a;background:#1c1607;border-radius:99px;padding:.1rem .5rem;letter-spacing:.06em;white-space:nowrap}
+.ahead{font-size:1.25rem;font-weight:640;letter-spacing:-.01em;line-height:1.25;margin-bottom:.7rem}
+.abody p{color:#dbe5e0;font-size:.95rem;margin-bottom:.6rem}
+.bbar{display:flex;height:1.5rem;border-radius:.5rem;overflow:hidden;background:#11181b;margin-bottom:.6rem}
+.bbar i{display:block;height:100%;width:0;transition:width .8s cubic-bezier(.3,.7,.2,1)}
+.brow{display:grid;grid-template-columns:.7rem minmax(0,1fr) 2.8rem;gap:.5rem;align-items:start;padding:.35rem 0;border-bottom:1px solid var(--line);font-size:.88rem}
+.brow i{width:.7rem;height:.7rem;border-radius:.2rem;margin-top:.3rem}
+.brow small{display:block;color:var(--muted);font-size:.78rem}
+.brow b{text-align:right;font-variant-numeric:tabular-nums}
+.ruled{display:flex;gap:.35rem;flex-wrap:wrap;margin-top:.6rem;align-items:center}
+.ruled em{font-style:normal;font-size:.72rem;color:var(--dim)}
+.ruled span{font-size:.76rem;padding:.2rem .55rem;border-radius:99px;border:1px solid var(--line);color:var(--muted);text-decoration:line-through;text-decoration-color:var(--dim)}
+.srow{display:grid;grid-template-columns:minmax(0,7.2rem) minmax(0,1fr) auto;gap:.5rem;align-items:center;font-size:.78rem;padding:.22rem 0}
+.srow span:last-child{text-align:right;white-space:nowrap;color:var(--muted);font-variant-numeric:tabular-nums}
+.sbars{display:grid;gap:.15rem}
+.sbars i{display:block;height:.3rem;border-radius:9px;min-width:2px;transition:width .6s}
+.sbars i.g{background:var(--green)}.sbars i.c{background:#55636a}
+.stotal{margin-top:.6rem;padding-top:.6rem;border-top:1px solid var(--line);display:flex;gap:1.6rem;align-items:baseline;flex-wrap:wrap}
+.stotal b{font-size:1.5rem;font-variant-numeric:tabular-nums}
+.check{display:flex;justify-content:space-between;gap:.6rem;padding:.3rem 0;border-bottom:1px solid var(--line);font-size:.86rem}
+.check b{color:var(--green2);white-space:nowrap}
+.empty{display:grid;place-items:center;text-align:center;min-height:15rem;gap:.8rem;border:1px dashed var(--line);border-radius:var(--r);padding:2rem 1rem;align-content:center}
+.empty h1{font-size:2rem;letter-spacing:-.02em;line-height:1.15}.empty h1 span{color:var(--green)}
+.empty p{color:var(--muted);max-width:34rem}
+.tag{font-size:.66rem;padding:.12rem .5rem;border-radius:99px;border:1px solid var(--line);color:var(--muted);white-space:nowrap;align-self:start}
+.tag.cause{border-color:#3f6200;color:#c6f26a}.tag.false{border-color:#5a2d2d;color:#ff9a9a}.tag.ok{border-color:#3f6200;color:#c6f26a}.tag.warn{border-color:#46371a;color:var(--amber)}
+.ev{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.6rem;padding:.4rem 0;border-bottom:1px solid var(--line);font-size:.84rem}
+.ev small{display:block;color:var(--dim);font:.7rem ui-monospace,Menlo,monospace}
+.eff{display:grid;grid-template-columns:minmax(0,11rem) minmax(0,1fr) 3.2rem;gap:.5rem;align-items:center;font-size:.82rem;margin:.35rem 0}
+.eff .tr{height:.8rem;background:#11181b;border-radius:99px;overflow:hidden}.eff .tr i{display:block;height:100%;border-radius:99px;width:0;transition:width 1s}
+.eff b{text-align:right;font-variant-numeric:tabular-nums}
+.flowbar{display:flex;height:2rem;border-radius:.5rem;overflow:hidden;margin:.5rem 0}
+.flowbar div{display:grid;place-items:center;font-size:.76rem;color:#0a1100;font-weight:600;width:0;transition:width 1s;white-space:nowrap;overflow:hidden}
+.kv{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin:.2rem 0 .4rem}
+.kv code{font:.8rem ui-monospace,Menlo,monospace;color:#d9f59b}
+.devtrace .top,.devtrace .askbar,.devtrace .tools,.devtrace .side2{display:none}.devtrace .layout{grid-template-columns:1fr}
+.devside .top,.devside .askbar,.devside .tools,.devside .trace{display:none}.devside .layout{grid-template-columns:1fr}
+@media (max-width:1000px){.layout{grid-template-columns:1fr}.tools{grid-template-columns:repeat(4,1fr)}.side2{position:static}}
+@media (max-width:560px){.tools{grid-template-columns:repeat(2,1fr)}.askrow{flex-wrap:wrap}.askrow input{font-size:1rem;flex-basis:100%}}
+.heat{display:grid;grid-template-columns:minmax(0,11.5rem) repeat(8,minmax(0,1fr));gap:2px;font-size:.68rem;align-items:center}
+.heat b{color:var(--dim);font-weight:500;text-align:center}
+.heat span{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:.4rem}
+.heat i{display:block;height:1.05rem;border-radius:3px;font-style:normal;text-align:center;line-height:1.05rem;color:#0a1100;font-weight:700;font-size:.62rem}
+.ans p{color:#dbe5e0;font-size:.95rem;margin:.3rem 0 .5rem}
+.ans h5{font-size:.7rem;letter-spacing:.12em;text-transform:uppercase;color:var(--green);margin:.8rem 0 .2rem}
+.ans h5:first-child{margin-top:0}
+.ans ul{margin:.2rem 0 .5rem 1.1rem}.ans li{font-size:.95rem;color:#dbe5e0;margin:.2rem 0}
+.ans b{color:var(--text)}
+.ground{margin-top:.8rem;padding:.5rem .7rem;border-radius:.6rem;background:rgba(118,185,0,.06);border-left:.2rem solid var(--green);font-size:.86rem}
+.ground b{color:var(--green2)}
+.errmsg{color:#ff9a9a;font-size:.88rem;padding:.5rem .7rem;border:1px solid #5a2d2d;border-radius:.6rem;background:#1f1010;margin-top:.4rem;word-break:break-word}
+.tcard.failed{border-color:#5a2d2d}.tcard.failed .tfind{background:#1f1010;color:#ff9a9a}
+.btn:disabled{opacity:.6;cursor:default}
+.pill#status{text-transform:none;letter-spacing:0;font-size:.8rem}
+.tbody h4{font-size:.7rem}
+.t.num2 td:nth-child(2),.t.num2 th:nth-child(2){text-align:right}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <div class="brand"><span class="logo"></span><b>NVIDIA Agent Knowledge Foundation</b><span>/</span><span>Retail Merchandising Agent</span></div>
+    <div class="pills"><span class="pill" id="status">connecting…</span></div>
+  </header>
+
+  <section class="askbar">
+    <form class="askrow" id="askForm">
+      <label for="q">Ask the agent</label>
+      <input id="q" type="text" autocomplete="off" placeholder="Ask about sales, stock, documents or a what-if">
+      <button class="btn primary" id="askBtn" type="submit">Ask</button>
+    </form>
+    <div class="try" id="try"><span>Try:</span></div>
+    <div class="note">The agent chooses which tools to call. Every panel shows results computed on the lab's data for this question.</div>
+  </section>
+
+  <nav class="tools" id="tools" aria-label="Tools the agent can use"></nav>
+
+  <main class="layout">
+    <section class="trace" id="trace" aria-label="What the agent did"></section>
+    <aside class="side2">
+      <div class="card panel" id="answer"></div>
+      <div class="card panel" id="speed"></div>
+    </aside>
+  </main>
+</div>
+
+<script>
+/* Merchandising agent screen. It asks the server a question and draws each event as it arrives.
+   Test hook: if window.AKF_REPLAY = {info, events} is set before this script, the screen replays those events
+   instead of calling the server (window.AKF_AUTO = a question to run on load, window.AKF_FOCUS = a body class). */
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmt = (n, d = 0) => Number(n).toLocaleString('en-US', {minimumFractionDigits: d, maximumFractionDigits: d});
+const fmtT = s => s < 60 ? `${s.toFixed(s < 10 ? 1 : 0)} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`;
+const pct = v => v == null ? '–' : `${v > 0 ? '+' : ''}${fmt(v, Math.abs(v) < 10 && v % 1 ? 1 : 0)}%`;
+const day = iso => { const [, m, d] = iso.split('-'); return `${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][m - 1]} ${+d}`; };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const REPLAY = window.AKF_REPLAY || null, INSTANT = !!window.AKF_AUTO;
+if (INSTANT) document.body.classList.add('instant');
+if (window.AKF_FOCUS) document.body.classList.add(window.AKF_FOCUS);
+
+function svgChart({W = 640, H = 220, xs, ymin, ymax, yticks, xl = x => x, series = [], bands = [], vline = null}){
+  const p = {l: 46, r: 16, t: 14, b: 28}, iw = W - p.l - p.r, ih = H - p.t - p.b;
+  const X = i => p.l + iw * i / Math.max(1, xs.length - 1), Y = v => p.t + ih * (1 - (v - ymin) / (ymax - ymin));
+  const step = Math.ceil(xs.length / 7);
+  let s = `<svg viewBox="0 0 ${W} ${H}" class="chart">`;
+  yticks.forEach(v => s += `<line class="grid" x1="${p.l}" x2="${W - p.r}" y1="${Y(v)}" y2="${Y(v)}"/><text class="ax" x="${p.l - 8}" y="${Y(v) + 4}" text-anchor="end">${fmt(v)}</text>`);
+  xs.forEach((x, i) => { if (i % step === 0) s += `<text class="ax" x="${X(i)}" y="${H - 8}" text-anchor="middle">${xl(x)}</text>`; });
+  bands.forEach(b => s += `<rect class="band" x="${X(b.from)}" y="${p.t}" width="${Math.max(6, X(b.to) - X(b.from))}" height="${ih}" rx="6"/><text class="bl" x="${(X(b.from) + X(b.to)) / 2}" y="${p.t + 14}" text-anchor="middle">${b.label}</text>`);
+  if (vline) s += `<line x1="${X(vline.i)}" x2="${X(vline.i)}" y1="${p.t}" y2="${p.t + ih}" stroke="#8e9c96" stroke-dasharray="4 4"/><text class="ax" x="${X(vline.i) + 6}" y="${p.t + 12}">${vline.label}</text>`;
+  series.forEach(se => {
+    const pts = se.data.map((v, i) => v == null ? null : `${X(i)} ${Y(v)}`).filter(Boolean);
+    s += `<path class="line" style="--c:${se.color}" d="M ${pts.join(' L ')}"/>`;
+    const li = se.data.reduce((a, v, i) => v == null ? a : i, 0);
+    if (se.end) s += `<circle cx="${X(li)}" cy="${Y(se.data[li])}" r="5" fill="${se.color}"/>`;
+  });
+  return s + '</svg>';
+}
+function axis(values){                     /* a round y-range and four or five ticks */
+  const v = values.filter(x => x != null), lo = Math.min(...v), hi = Math.max(...v);
+  const raw = (hi - lo || Math.abs(hi) || 1) / 4, mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(m => m >= raw);
+  const y0 = Math.floor(lo / step) * step, y1 = Math.ceil(hi / step) * step, ticks = [];
+  for (let t = y0; t <= y1 + step / 2; t += step) ticks.push(+t.toFixed(6));
+  return {ymin: y0, ymax: y1 === y0 ? y0 + step : y1, yticks: ticks};
+}
+const table = (head, rows, cls = '') => `<table class="t ${cls}"><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</table>`;
+
+/* ---------- one renderer per kind of tool result ---------- */
+const VIEW = {
+  terms(v){
+    if (!v.found) return `<div class="kv"><span class="chip syn">${esc(v.term)}</span><span class="tag false">no definition</span></div><div class="muted sm">Known garment groups: ${v.groups.map(esc).join(', ')}</div>`;
+    return `<div class="kv"><span class="chip syn">${esc(v.term)}</span><span class="muted sm">means</span><code>${esc(v.rule)}</code><span class="tag ${v.certified ? 'ok' : 'warn'}">${v.certified ? 'certified' : 'not certified'}</span></div>` +
+      (v.synonyms && v.synonyms.length ? `<div class="muted sm">Also called: ${v.synonyms.map(esc).join(', ')}${v.source ? ` · source: ${esc(v.source)}` : ''}</div>` : '') +
+      (v.certified ? (v.how ? `<div class="muted sm">Certified in notebook 02: ${esc(v.how)}</div>` : '') : `<div class="muted sm">Used as named in the data. A merchandiser should certify it.</div>`);
+  },
+  heatmap(v){
+    let h = `<div class="heat" style="grid-template-columns:minmax(0,11.5rem) repeat(${v.states.length},minmax(0,1fr))"><span></span>` + v.states.map(s => `<b>${esc(s)}</b>`).join('');
+    v.groups.forEach((g, i) => {
+      h += `<span>${esc(g)}</span>`;
+      v.cells[i].forEach(c => {
+        h += c.flagged ? `<i style="background:${c.pct < 0 ? 'var(--red)' : 'var(--green)'}">${pct(c.pct)}</i>`
+           : `<i style="background:rgba(255,255,255,${c.pct == null ? 0.015 : (0.03 + Math.min(0.09, Math.abs(c.pct) * 0.006)).toFixed(3)})"></i>`;
+      });
+    });
+    h += `</div><div class="muted sm" style="margin:.5rem 0 .4rem">Each cell compares a state with the typical state for that category, and with its own 8 weeks before, so seasonal and chain-wide moves cancel out. Colored cells are outside the normal range.</div>`;
+    return h + v.top.map((t, i) => `<div class="ev"><div>${i + 1}. ${esc(t.category)} in ${esc(t.state)}<small>${pct(t.change_vs_typical_state_pct)} against the typical state · ${t.weeks_flagged} week${t.weeks_flagged === 1 ? '' : 's'} flagged, from ${day(t.first_week_flagged)}</small></div><span class="tag ${i ? '' : 'false'}">${i ? 'flagged' : 'largest'}</span></div>`).join('');
+  },
+  series(v){
+    const colors = ['var(--red)', 'var(--blue)'], all = v.series.flatMap(s => s.values);
+    const from = v.weeks.indexOf(v.window[0]), to = v.weeks.indexOf(v.window[1]);
+    return `<div class="legend">${v.series.map((s, i) => `<span><i style="--c:${colors[i]}"></i>${esc(s.name)}</span>`).join('')}<span class="note">${esc(v.note)}</span></div>` +
+      svgChart(Object.assign({xs: v.weeks, xl: day, bands: from >= 0 ? [{from, to, label: 'LAST 3 WEEKS'}] : [],
+                              series: v.series.map((s, i) => ({data: s.values, color: colors[i], end: i === 0})).reverse()}, axis(all))) +
+      (v.stores.length > 1 ? table(['Store', 'Per week before', 'Per week now', 'Change'], v.stores.map(r => [esc(r.store), fmt(r.per_week_before), fmt(r.per_week_during), pct(r.pct_change)]), 'num2') : '') +
+      (v.certified ? '' : `<div class="muted sm" style="margin-top:.4rem"><span class="tag warn">not certified</span> This category has no certified definition, so the figures are provisional.</div>`);
+  },
+  evidence(v){
+    return v.hits.length ? v.hits.map(h => `<div class="ev"><div><small>${esc(h.source)} · p.${h.page}</small>${esc(h.text)}</div></div>`).join('') : `<div class="muted sm">No matching passages.</div>`;
+  },
+  stores(v){
+    return table(['Store', 'State', 'Against the typical store', ''], v.stores.map(r => [esc(r.store), esc(r.state), `${fmt(r.vs_typical_store)}%`, r.affected ? '<span class="tag false">stands out</span>' : ''])) +
+      `<div class="muted sm" style="margin:.4rem 0">100% means the store moved like the typical store over the last 3 weeks. Stores were grouped by k-means into ${v.k} clusters, the number with the best silhouette score.</div>` +
+      (v.products.length ? `<h4 style="margin-top:.7rem">Product types that moved most in those stores</h4>` + table(['Product type', 'Per week before', 'Per week now', 'Change'], v.products.map(p => [esc(p.product_type), fmt(p.per_week_before), fmt(p.per_week_during), (p.change_per_week > 0 ? '+' : '') + fmt(p.change_per_week)]), 'num2') : '');
+  },
+  flows(v){
+    if (v.lost <= 0) return `<div class="muted sm">No shortfall for ${esc(v.category)} in ${esc(v.region)} against the other stores.</div>`;
+    const colors = ['var(--green)', 'var(--blue)', 'var(--violet)'], used = Math.min(100, v.to.reduce((a, t) => a + t.share_of_lost_pct, 0));
+    const parts = v.to.map((t, i) => ({label: t.category, share: t.share_of_lost_pct * (used ? Math.min(1, 100 / v.to.reduce((a, x) => a + x.share_of_lost_pct, 0)) : 1), color: colors[i], ink: '#0a1100'}))
+                      .concat([{label: 'no substitute found', share: Math.max(0, 100 - used), color: '#6b7a74', ink: '#eaf0ed'}]);
+    const pts = x => `${x.excess_pts > 0 ? '+' : ''}${fmt(x.excess_pts, 1)} pts`;
+    return `<div class="muted sm">${fmt(v.lost)} ${esc(v.category)} units a week are missing in ${esc(v.region)}. Where they show up instead:</div>
+      <div class="flowbar">${parts.map(p => `<div data-w="${p.share}%" style="background:${p.color};color:${p.ink}">${p.share >= 18 ? fmt(p.share) + '%' : ''}</div>`).join('')}</div>
+      <div class="legend">${parts.map(p => `<span><i style="--c:${p.color}"></i>${fmt(p.share)}% ${esc(p.label)}</span>`).join('')}</div>` +
+      table(['Gained shopper flow', 'Lost shopper flow'], [0, 1, 2].filter(i => v.gains[i] || v.losses[i]).map(i => [v.gains[i] ? `${esc(v.gains[i].category)} ${pts(v.gains[i])}` : '', v.losses[i] ? `${esc(v.losses[i].category)} ${pts(v.losses[i])}` : ''])) +
+      `<div class="muted sm" style="margin-top:.4rem">Shopper flow is each category's PageRank on the graph of consecutive purchases, compared with the other stores, in percentage points.</div>`;
+  },
+  forecast(v){
+    const n = v.history.length, hist = v.history.concat(v.forecast.map(() => null)), fc = v.history.map((x, i) => i === n - 1 ? x : null).concat(v.forecast);
+    return `<div class="legend"><span><i style="--c:#dfe9e4"></i>History</span><span><i style="--c:var(--green)"></i>Forecast</span><span class="note">units per week · ${esc(v.source)}</span></div>` +
+      svgChart(Object.assign({xs: v.weeks, xl: day, vline: {i: n - 1, label: 'Today'}, series: [{data: hist, color: '#dfe9e4'}, {data: fc, color: 'var(--green)', end: 1}]}, axis(v.history.concat(v.forecast)))) +
+      (v.accuracy && v.accuracy.kumo_wape_pct != null ? `<div class="muted sm">Scored in notebook 05 against what happened next: error ${v.accuracy.kumo_wape_pct}% (a naive forecast: ${v.accuracy.naive_wape_pct}%).</div>` : '') +
+      (v.stores.length > 1 ? table(['Store', 'Per week, last 3 weeks', 'Per week, next 2 weeks', 'Change'], v.stores.map(r => [esc(r.store), fmt(r.per_week_last_3_weeks), fmt(r.per_week_next_2_weeks), pct(r.change_pct)]), 'num2') : '');
+  },
+  plan(v){
+    return table(['From', 'To', 'Units', 'Miles', 'Cost'], v.rows.map(r => [esc(r.from), esc(r.to), fmt(r.units), fmt(r.miles), '$' + fmt(r.cost_usd)])) +
+      `<div class="muted sm" style="margin-top:.4rem">${v.what_if ? `<span class="tag warn">what-if</span> Cap of ${fmt(v.cap)} units per store; the policy says ${fmt(v.policy_cap)}. ` : `Policy cap: ${fmt(v.policy_cap)} units per store per week. `}Solved by cuOpt in ${v.solve_seconds} s (${esc(v.status)}).</div>`;
+  },
+  error(v){ return `<div class="errmsg">${esc(v.message)}</div>`; },
+};
+
+/* ---------- the screen ---------- */
+let INFO = null, running = false, cards = {}, used = {};
+function md(text){                           /* the model answers in light Markdown */
+  let html = '', list = false;
+  for (let line of esc(text).split('\n')) {
+    line = line.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\[([^\]]*p\.\s?\d+[^\]]*)\]/g, '<span class="cite">[$1]</span>');
+    const item = /^\s*[-*•]\s+/.test(line);
+    if (item !== list) { html += item ? '<ul>' : '</ul>'; list = item; }
+    if (item) html += `<li>${line.replace(/^\s*[-*•]\s+/, '')}</li>`;
+    else if (/^#{1,4}\s/.test(line)) html += `<h5>${line.replace(/^#{1,4}\s/, '')}</h5>`;
+    else if (/^<b>[^<]+<\/b>:?$/.test(line.trim())) html += `<h5>${line.trim().replace(/<\/?b>/g, '').replace(/:$/, '')}</h5>`;
+    else if (line.trim()) html += `<p>${line}</p>`;
+  }
+  return html + (list ? '</ul>' : '');
+}
+function setRail(key, state){
+  const n = $('#tool-' + key); if (!n) return;
+  n.className = 'tool ' + state;
+  n.querySelector('em').textContent = state === 'run' ? 'running' : used[key] ? `✓ ${fmtT(used[key].gpu)}` : '';
+}
+function resetUI(){
+  cards = {}; used = {};
+  $('#trace').innerHTML = '';
+  $('#answer').innerHTML = `<div class="ptitle">Answer</div><div class="ahead" id="ahead" style="color:var(--muted)">Working on it…</div><div class="abody" id="abody"></div>`;
+  $('#speed').innerHTML = `<div class="ptitle">Time to answer</div><div id="srows"></div><div class="stotal"><div><b id="gt">0.0 s</b><div class="note">tools and language model</div></div><div id="cpuTotal" hidden><b id="ct" style="color:var(--muted)">0 s</b><div class="note">with the cuDF steps on CPU</div></div></div><div class="note" id="snote" style="margin-top:.5rem"></div>`;
+  INFO.rail.forEach(r => setRail(r.key, ''));
+}
+function startCard(ev){
+  const c = document.createElement('article'); c.className = 'tcard run';
+  const args = Object.entries(ev.args).map(([k, v]) => `<code>${esc(k)}=${esc(typeof v === 'string' ? `"${v}"` : JSON.stringify(v))}</code>`).join('');
+  c.innerHTML = `<div class="thead"><span class="tnum">${ev.id}</span><span class="tname">${esc(ev.title)}</span><span class="lib">${esc(ev.lib)}</span><span class="targs">${args}</span><span class="ttime">running…</span></div><div class="tbody"></div><div class="tfind">Running…</div>`;
+  c.querySelector('.thead').onclick = () => { if (!c.classList.contains('run')) c.classList.toggle('collapsed'); };
+  Object.values(cards).forEach(o => o.classList.add('collapsed'));           /* keep the newest card open */
+  $('#trace').appendChild(c); cards[ev.id] = c; setRail(ev.rail, 'run');
+  if (!INSTANT) c.scrollIntoView({block: 'nearest', behavior: 'smooth'});
+}
+function finishCard(ev){
+  const c = cards[ev.id]; if (!c) return;
+  c.classList.remove('run'); if (!ev.ok) c.classList.add('failed');
+  c.querySelector('.ttime').innerHTML = `<b>${fmtT(ev.seconds)}</b>` + (ev.cpu_seconds ? ` · CPU ${fmtT(ev.cpu_seconds)}` : '');
+  const body = c.querySelector('.tbody');
+  if (ev.ok) body.innerHTML = (VIEW[ev.view.kind] || VIEW.error)(ev.view); else body.remove();     /* an error shows once, in the finding line */
+  requestAnimationFrame(() => body.querySelectorAll('[data-w]').forEach(n => n.style.width = n.dataset.w));
+  c.querySelector('.tfind').textContent = ev.finding;
+  const u = used[ev.rail] || (used[ev.rail] = {gpu: 0, cpu: 0, compared: false});
+  u.gpu += ev.seconds; u.cpu += ev.cpu_seconds || ev.seconds; u.compared = u.compared || !!ev.cpu_seconds;
+  setRail(ev.rail, 'used'); speedPanel();
+}
+function speedPanel(){
+  const rows = INFO.rail.filter(r => used[r.key]).map(r => [r, used[r.key]]), max = Math.max(...rows.map(([, v]) => v.cpu), 0.001);
+  const compared = rows.some(([, v]) => v.compared);
+  $('#srows').innerHTML = rows.map(([r, v]) => `<div class="srow"><span>${esc(r.title)}</span><div class="sbars"><i class="g" style="width:${v.gpu / max * 100}%"></i>${v.compared ? `<i class="c" style="width:${v.cpu / max * 100}%"></i>` : ''}</div><span>${fmtT(v.gpu)}${v.compared ? ` · CPU ${fmtT(v.cpu)}` : ''}</span></div>`).join('');
+  $('#gt').textContent = fmtT(rows.reduce((a, [, v]) => a + v.gpu, 0));
+  $('#cpuTotal').hidden = !compared;
+  $('#ct').textContent = fmtT(rows.reduce((a, [, v]) => a + v.cpu, 0));
+  $('#snote').textContent = compared ? 'CPU times were recorded earlier with the same code on pandas (python -m akf_agent record-cpu). Steps without a CPU time count as equal.'
+                                     : 'To add CPU times for the cuDF steps, run: python -m akf_agent record-cpu';
+}
+function showAnswer(ev){
+  Object.values(cards).forEach(o => o.classList.add('collapsed'));
+  used.answer = {gpu: ev.llm_seconds, cpu: ev.llm_seconds, compared: false}; setRail('answer', 'used'); speedPanel();
+  const h = $('#ahead'); h.remove();
+  const g = ev.grounding;
+  $('#abody').innerHTML = `<div class="ans">${md(ev.text)}</div>` +
+    `<div class="ground"><b>${g.supported} of ${g.numbers_checked}</b> numbers in the answer trace back to a tool result.` +
+    (g.unsupported.length ? ` Check by hand: ${g.unsupported.map(n => fmt(n, n % 1 ? 1 : 0)).join(', ')}.` : '') + `</div>` +
+    `<div class="note" style="margin-top:.4rem">Answered in ${fmtT(ev.seconds)}: ${fmtT(ev.tool_seconds)} in tools, ${fmtT(ev.llm_seconds)} in the language model.</div>`;
+}
+function showError(message){
+  const h = $('#ahead'); if (h) { h.style.color = 'var(--red)'; h.textContent = 'The run stopped.'; }
+  $('#abody').insertAdjacentHTML('beforeend', `<div class="errmsg">${esc(message)}</div>`);
+}
+function handle(ev){
+  if (ev.type === 'tool_start') startCard(ev);
+  else if (ev.type === 'tool_result') finishCard(ev);
+  else if (ev.type === 'answer') showAnswer(ev);
+  else if (ev.type === 'error') showError(ev.message);
+}
+async function ask(text){
+  text = (text || '').trim(); if (!text || running) return;
+  running = true; $('#q').value = text; $('#askBtn').disabled = true; $('#askBtn').textContent = 'Working…'; resetUI();
+  try {
+    if (REPLAY) {
+      for (const ev of REPLAY.events) { if (!INSTANT) await sleep(ev.type === 'tool_start' ? 500 : 900); handle(ev); }
+    } else {
+      const res = await fetch('/api/ask', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({question: text})});
+      if (!res.ok) throw new Error(`The server answered ${res.status}.`);
+      const reader = res.body.getReader(), decoder = new TextDecoder(); let buffer = '';
+      for (;;) {
+        const {done, value} = await reader.read(); if (done) break;
+        buffer += decoder.decode(value, {stream: true});
+        let cut;
+        while ((cut = buffer.indexOf('\n\n')) >= 0) {
+          const chunk = buffer.slice(0, cut); buffer = buffer.slice(cut + 2);
+          if (chunk.startsWith('data: ')) handle(JSON.parse(chunk.slice(6)));
+        }
+      }
+    }
+  } catch (e) { showError(e.message || String(e)); }
+  finally { running = false; $('#askBtn').disabled = false; $('#askBtn').textContent = 'Ask'; }
+}
+async function boot(){
+  try { INFO = REPLAY ? REPLAY.info : await (await fetch('/api/info')).json(); }
+  catch (e) { $('#trace').innerHTML = `<div class="empty"><h1>The agent is not reachable.</h1><p>Start it with <code>python -m akf_agent serve --lab /path/to/lab</code> and reload this page.</p></div>`; return; }
+  $('#status').innerHTML = `<i class="live"></i>${REPLAY ? 'Replay' : 'Live'} · ${fmt(INFO.rows)} sales rows · ${INFO.stores} stores in ${INFO.states.length} states · today is ${esc(INFO.today)}`;
+  $('#tools').innerHTML = INFO.rail.map(r => `<div class="tool" id="tool-${r.key}"><em></em><b>${esc(r.title)}</b><span>${esc(r.lib)}</span></div>`).join('');
+  $('#try').insertAdjacentHTML('beforeend', INFO.suggestions.map(q => `<button type="button" class="qchip" data-q="${esc(q)}">${esc(q)}</button>`).join(''));
+  $('#trace').innerHTML = `<div class="empty"><h1>Ask a question. <span>Watch the agent choose its tools.</span></h1><p>Each tool the agent calls appears here with what it ran, what it found and how long it took. The answer appears on the right.</p></div>`;
+  $('#answer').innerHTML = `<div class="ptitle">Answer</div><div class="note">The answer appears here, with a check that its numbers come from the tools.</div>`;
+  $('#speed').innerHTML = `<div class="ptitle">Time to answer</div><div class="note">Time spent in each tool${Object.keys(INFO.cpu_times || {}).length ? ', next to the same step on CPU' : ''}.</div>`;
+  $('#askForm').addEventListener('submit', e => { e.preventDefault(); ask($('#q').value); });
+  document.addEventListener('click', e => { const b = e.target.closest('[data-q]'); if (b) ask(b.dataset.q); });
+  if (window.AKF_AUTO) ask(window.AKF_AUTO);
+}
+boot();
+
+</script>
+</body>
+</html>
