@@ -201,6 +201,7 @@ table.t th:nth-child(n+3){text-align:right}
 .try span{font-size:.72rem;color:var(--dim)}
 .qchip{border:1px solid #2c4660;background:#0f1c29;color:#9ccaff;border-radius:99px;padding:.32rem .8rem;font-size:.8rem;text-align:left}
 .qchip:hover{background:#142a40}
+.qchip em{font-style:normal;font-size:.66rem;letter-spacing:.04em;color:#b7e65a;border:1px solid #2f4a0b;background:#17240a;border-radius:99px;padding:.08rem .45rem;margin-left:.45rem;white-space:nowrap}
 .note{font-size:.74rem;color:var(--dim)}
 .tools{display:grid;grid-template-columns:repeat(8,1fr);gap:.5rem}
 .tool{padding:.55rem .7rem;border-radius:.8rem;border:1px solid var(--line);background:var(--panel);min-height:3.7rem;transition:.25s;opacity:.5}
@@ -248,6 +249,17 @@ table.t th:nth-child(n+3){text-align:right}
 .sbars i.g{background:var(--green)}.sbars i.c{background:#55636a}
 .stotal{margin-top:.6rem;padding-top:.6rem;border-top:1px solid var(--line);display:flex;gap:1.6rem;align-items:baseline;flex-wrap:wrap}
 .stotal b{font-size:1.5rem;font-variant-numeric:tabular-nums}
+.srow2{display:grid;grid-template-columns:minmax(0,9.4rem) minmax(0,1fr) minmax(0,9.6rem);gap:.7rem;align-items:center;padding:.42rem 0;border-bottom:1px solid var(--line)}
+.srow2 b{display:block;font-size:.84rem;font-weight:600}
+.srow2 small{display:block;font-size:.68rem;color:var(--dim);line-height:1.3}
+.srow2 .snum{text-align:right;font-variant-numeric:tabular-nums}
+.srow2 .snum b{color:var(--green2);font-size:.95rem}
+.srow2 .snum b.plain{color:var(--text);font-weight:500}
+.srow2 .sbars i{height:.42rem}
+.skey{display:flex;gap:1rem;font-size:.7rem;color:var(--dim);margin-bottom:.2rem}
+.skey i{display:inline-block;width:.9rem;height:.35rem;border-radius:9px;margin-right:.35rem;vertical-align:middle}
+.smodel{margin-top:.7rem;padding-top:.6rem;border-top:1px solid var(--line);font-size:.8rem;color:var(--muted);line-height:1.5}
+.smodel b{color:var(--text);font-weight:600}
 .check{display:flex;justify-content:space-between;gap:.6rem;padding:.3rem 0;border-bottom:1px solid var(--line);font-size:.86rem}
 .check b{color:var(--green2);white-space:nowrap}
 .empty{display:grid;place-items:center;text-align:center;min-height:15rem;gap:.8rem;border:1px dashed var(--line);border-radius:var(--r);padding:2rem 1rem;align-content:center}
@@ -301,7 +313,7 @@ table.t th:nth-child(n+3){text-align:right}
       <button class="btn primary" id="askBtn" type="submit">Ask</button>
     </form>
     <div class="try" id="try"><span>Try:</span></div>
-    <div class="note">The agent chooses which tools to call. Every panel shows results computed on the lab's data for this question.</div>
+    <div class="note">Each example is aimed at the library on its label. The agent chooses which tools to call, and every panel shows results computed on the lab's data for this question.</div>
   </section>
 
   <nav class="tools" id="tools" aria-label="Tools the agent can use"></nav>
@@ -323,6 +335,8 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const fmt = (n, d = 0) => Number(n).toLocaleString('en-US', {minimumFractionDigits: d, maximumFractionDigits: d});
 const fmtT = s => s < 60 ? `${s.toFixed(s < 10 ? 1 : 0)} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`;
+const fmtS = s => s < 0.0995 ? `${Math.max(1, Math.round(s * 1000))} ms` : fmtT(s);           /* short times in milliseconds */
+const speed = x => x >= 1 ? `${x >= 10 ? Math.round(x) : x.toFixed(1)}× faster` : `${(1 / x).toFixed(1)}× slower`;
 const pct = v => v == null ? '–' : `${v > 0 ? '+' : ''}${fmt(v, Math.abs(v) < 10 && v % 1 ? 1 : 0)}%`;
 const day = iso => { const [, m, d] = iso.split('-'); return `${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][m - 1]} ${+d}`; };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -374,8 +388,9 @@ const VIEW = {
            : `<i style="background:rgba(255,255,255,${c.pct == null ? 0.015 : (0.03 + Math.min(0.09, Math.abs(c.pct) * 0.006)).toFixed(3)})"></i>`;
       });
     });
-    h += `</div><div class="muted sm" style="margin:.5rem 0 .4rem">Each cell compares a state with the typical state for that category, and with its own 8 weeks before, so seasonal and chain-wide moves cancel out. Colored cells are outside the normal range.</div>`;
-    return h + v.top.map((t, i) => `<div class="ev"><div>${i + 1}. ${esc(t.category)} in ${esc(t.state)}<small>${pct(t.change_vs_typical_state_pct)} against the typical state · ${t.weeks_flagged} week${t.weeks_flagged === 1 ? '' : 's'} flagged, from ${day(t.first_week_flagged)}</small></div><span class="tag ${i ? '' : 'false'}">${i ? 'flagged' : 'largest'}</span></div>`).join('');
+    h += `</div><div class="muted sm" style="margin:.5rem 0 .4rem">${v.rows ? `Counted from ${fmt(v.rows)} sales over ${v.history_weeks} weeks. ` : ''}Each cell compares a state with the typical state for that category, and with its own 8 weeks before, so seasonal and chain-wide moves cancel out. Colored cells are outside the normal range.</div>`;
+    const more = t => (t.share_of_chain_vs_same_weeks_last_year_pct != null ? ` · share of chain ${pct(t.share_of_chain_vs_same_weeks_last_year_pct)} against the same weeks last year` : '') + (t.shoppers_per_week_change_pct != null ? ` · shoppers ${pct(t.shoppers_per_week_change_pct)}` : '');
+    return h + v.top.map((t, i) => `<div class="ev"><div>${i + 1}. ${esc(t.category)} in ${esc(t.state)}<small>${pct(t.change_vs_typical_state_pct)} against the typical state · ${t.weeks_flagged} week${t.weeks_flagged === 1 ? '' : 's'} flagged, from ${day(t.first_week_flagged)}${more(t)}</small></div><span class="tag ${i ? '' : 'false'}">${i ? 'flagged' : 'largest'}</span></div>`).join('');
   },
   series(v){
     const colors = ['var(--red)', 'var(--blue)'], all = v.series.flatMap(s => s.values);
@@ -383,16 +398,21 @@ const VIEW = {
     return `<div class="legend">${v.series.map((s, i) => `<span><i style="--c:${colors[i]}"></i>${esc(s.name)}</span>`).join('')}<span class="note">${esc(v.note)}</span></div>` +
       svgChart(Object.assign({xs: v.weeks, xl: day, bands: from >= 0 ? [{from, to, label: 'LAST 3 WEEKS'}] : [],
                               series: v.series.map((s, i) => ({data: s.values, color: colors[i], end: i === 0})).reverse()}, axis(all))) +
+      (v.shoppers && v.shoppers.pct_change != null ? `<div class="muted sm" style="margin:.2rem 0 .5rem">Shoppers per week: ${fmt(v.shoppers.per_week_before)} before, ${fmt(v.shoppers.per_week_during)} now (${pct(v.shoppers.pct_change)}). Units per shopper: ${v.shoppers.units_per_shopper_before} before, ${v.shoppers.units_per_shopper_during} now.</div>` : '') +
       (v.stores.length > 1 ? table(['Store', 'Per week before', 'Per week now', 'Change'], v.stores.map(r => [esc(r.store), fmt(r.per_week_before), fmt(r.per_week_during), pct(r.pct_change)]), 'num2') : '') +
       (v.certified ? '' : `<div class="muted sm" style="margin-top:.4rem"><span class="tag warn">not certified</span> This category has no certified definition, so the figures are provisional.</div>`);
   },
   evidence(v){
-    return v.hits.length ? v.hits.map(h => `<div class="ev"><div><small>${esc(h.source)} · p.${h.page}</small>${esc(h.text)}</div></div>`).join('') : `<div class="muted sm">No matching passages.</div>`;
+    return (v.hits.length ? v.hits.map(h => `<div class="ev"><div><small>${esc(h.source)} · p.${h.page}</small>${esc(h.text)}</div></div>`).join('') : `<div class="muted sm">No matching passages.</div>`) +
+      (v.search_ms != null ? `<div class="muted sm" style="margin-top:.4rem">cuVS searched ${fmt(v.indexed)} passages in ${v.search_ms} ms. The rest of this step's time is the embedding and reranking models.</div>` : '');
   },
   stores(v){
     return table(['Store', 'State', 'Against the typical store', ''], v.stores.map(r => [esc(r.store), esc(r.state), `${fmt(r.vs_typical_store)}%`, r.affected ? '<span class="tag false">stands out</span>' : ''])) +
       `<div class="muted sm" style="margin:.4rem 0">100% means the store moved like the typical store over the last 3 weeks. Stores were grouped by k-means into ${v.k} clusters, the number with the best silhouette score.</div>` +
-      (v.products.length ? `<h4 style="margin-top:.7rem">Product types that moved most in those stores</h4>` + table(['Product type', 'Per week before', 'Per week now', 'Change'], v.products.map(p => [esc(p.product_type), fmt(p.per_week_before), fmt(p.per_week_during), (p.change_per_week > 0 ? '+' : '') + fmt(p.change_per_week)]), 'num2') : '');
+      (v.products.length ? `<h4 style="margin-top:.7rem">Product types that moved most in those stores</h4>` + table(['Product type', 'Per week before', 'Per week now', 'Change'], v.products.map(p => [esc(p.product_type), fmt(p.per_week_before), fmt(p.per_week_during), (p.change_per_week > 0 ? '+' : '') + fmt(p.change_per_week)]), 'num2') : '') +
+      (v.shoppers ? `<h4 style="margin-top:.7rem">Which shoppers cut back</h4>` +
+        table(['Shopper group', 'Shoppers', 'In these stores', 'Other stores', 'Share of shortfall'], v.shoppers.groups.map(g => [esc(g.group), g.shoppers == null ? '–' : fmt(g.shoppers), pct(g.region_pct_change), pct(g.other_stores_pct_change), g.share_of_shortfall_pct == null ? '–' : g.share_of_shortfall_pct + '%'])) +
+        `<div class="muted sm" style="margin-top:.4rem">${fmt(v.shoppers.shoppers_grouped)} regular shoppers were grouped by k-means on what they bought in the 26 weeks before.</div>` : '');
   },
   flows(v){
     if (v.lost <= 0) return `<div class="muted sm">No shortfall for ${esc(v.category)} in ${esc(v.region)} against the other stores.</div>`;
@@ -404,7 +424,8 @@ const VIEW = {
       <div class="flowbar">${parts.map(p => `<div data-w="${p.share}%" style="background:${p.color};color:${p.ink}">${p.share >= 18 ? fmt(p.share) + '%' : ''}</div>`).join('')}</div>
       <div class="legend">${parts.map(p => `<span><i style="--c:${p.color}"></i>${fmt(p.share)}% ${esc(p.label)}</span>`).join('')}</div>` +
       table(['Gained shopper flow', 'Lost shopper flow'], [0, 1, 2].filter(i => v.gains[i] || v.losses[i]).map(i => [v.gains[i] ? `${esc(v.gains[i].category)} ${pts(v.gains[i])}` : '', v.losses[i] ? `${esc(v.losses[i].category)} ${pts(v.losses[i])}` : ''])) +
-      `<div class="muted sm" style="margin-top:.4rem">Shopper flow is each category's PageRank on the graph of consecutive purchases, compared with the other stores, in percentage points.</div>`;
+      (v.types && v.types.length ? `<div class="muted sm" style="margin-top:.4rem">Product types that gained most flow: ${v.types.map(t => `${esc(t.product_type)} ${pts(t)}`).join(', ')}.</div>` : '') +
+      `<div class="muted sm" style="margin-top:.4rem">Shopper flow is PageRank on the graph of what shoppers buy next${v.graph ? `, here ${fmt(v.graph.products)} products and ${fmt(v.graph.links)} links` : ''}, summed by category and compared with the other stores, in percentage points.</div>`;
   },
   forecast(v){
     const n = v.history.length, hist = v.history.concat(v.forecast.map(() => null)), fc = v.history.map((x, i) => i === n - 1 ? x : null).concat(v.forecast);
@@ -438,13 +459,13 @@ function md(text){                           /* the model answers in light Markd
 function setRail(key, state){
   const n = $('#tool-' + key); if (!n) return;
   n.className = 'tool ' + state;
-  n.querySelector('em').textContent = state === 'run' ? 'running' : used[key] ? `✓ ${fmtT(used[key].gpu)}` : '';
+  n.querySelector('em').textContent = state === 'run' ? 'running' : used[key] ? `✓ ${fmtS(used[key].total)}` : '';
 }
 function resetUI(){
   cards = {}; used = {};
   $('#trace').innerHTML = '';
   $('#answer').innerHTML = `<div class="ptitle">Answer</div><div class="ahead" id="ahead" style="color:var(--muted)">Working on it…</div><div class="abody" id="abody"></div>`;
-  $('#speed').innerHTML = `<div class="ptitle">Time to answer</div><div id="srows"></div><div class="stotal"><div><b id="gt">0.0 s</b><div class="note">tools and language model</div></div><div id="cpuTotal" hidden><b id="ct" style="color:var(--muted)">0 s</b><div class="note">with the cuDF steps on CPU</div></div></div><div class="note" id="snote" style="margin-top:.5rem"></div>`;
+  $('#speed').innerHTML = `<div class="ptitle">GPU vs CPU · data analysis</div><div id="sbody"><div class="note">Times appear as each step finishes.</div></div>`;
   INFO.rail.forEach(r => setRail(r.key, ''));
 }
 function startCard(ev){
@@ -459,28 +480,39 @@ function startCard(ev){
 function finishCard(ev){
   const c = cards[ev.id]; if (!c) return;
   c.classList.remove('run'); if (!ev.ok) c.classList.add('failed');
-  c.querySelector('.ttime').innerHTML = `<b>${fmtT(ev.seconds)}</b>` + (ev.cpu_seconds ? ` · CPU ${fmtT(ev.cpu_seconds)}` : '');
+  c.querySelector('.ttime').innerHTML = ev.cpu_seconds ? `<b>${fmtS(ev.seconds)}</b> · CPU ${fmtS(ev.cpu_seconds)} · <b style="color:var(--green2)">${speed(ev.cpu_seconds / Math.max(ev.gpu_seconds, 0.001))}</b>` : `<b>${fmtS(ev.seconds)}</b>`;
   const body = c.querySelector('.tbody');
   if (ev.ok) body.innerHTML = (VIEW[ev.view.kind] || VIEW.error)(ev.view); else body.remove();     /* an error shows once, in the finding line */
   requestAnimationFrame(() => body.querySelectorAll('[data-w]').forEach(n => n.style.width = n.dataset.w));
   c.querySelector('.tfind').textContent = ev.finding;
-  const u = used[ev.rail] || (used[ev.rail] = {gpu: 0, cpu: 0, compared: false});
-  u.gpu += ev.seconds; u.cpu += ev.cpu_seconds || ev.seconds; u.compared = u.compared || !!ev.cpu_seconds;
+  const u = used[ev.rail] || (used[ev.rail] = {total: 0, gpu: 0, model: 0, cpu: 0, cmp: 0});
+  u.total += ev.seconds; u.gpu += ev.gpu_seconds || 0; u.model += ev.model_seconds || 0;
+  if (ev.cpu_seconds) { u.cpu += ev.cpu_seconds; u.cmp += ev.gpu_seconds || 0; }      /* cmp = GPU time of the calls that have a CPU time */
   setRail(ev.rail, 'used'); speedPanel();
 }
 function speedPanel(){
-  const rows = INFO.rail.filter(r => used[r.key]).map(r => [r, used[r.key]]), max = Math.max(...rows.map(([, v]) => v.cpu), 0.001);
-  const compared = rows.some(([, v]) => v.compared);
-  $('#srows').innerHTML = rows.map(([r, v]) => `<div class="srow"><span>${esc(r.title)}</span><div class="sbars"><i class="g" style="width:${v.gpu / max * 100}%"></i>${v.compared ? `<i class="c" style="width:${v.cpu / max * 100}%"></i>` : ''}</div><span>${fmtT(v.gpu)}${v.compared ? ` · CPU ${fmtT(v.cpu)}` : ''}</span></div>`).join('');
-  $('#gt').textContent = fmtT(rows.reduce((a, [, v]) => a + v.gpu, 0));
-  $('#cpuTotal').hidden = !compared;
-  $('#ct').textContent = fmtT(rows.reduce((a, [, v]) => a + v.cpu, 0));
-  $('#snote').textContent = compared ? 'CPU times were recorded earlier with the same code on pandas (python -m akf_agent record-cpu). Steps without a CPU time count as equal.'
-                                     : 'To add CPU times for the cuDF steps, run: python -m akf_agent record-cpu';
+  const cpuT = INFO.cpu_times || {}, sum = (rows, k) => rows.reduce((a, [, v]) => a + v[k], 0);
+  const all = INFO.rail.filter(r => used[r.key]).map(r => [r, used[r.key]]);
+  const data = all.filter(([, v]) => v.gpu > 0), max = Math.max(...data.map(([, v]) => Math.max(v.gpu, v.cpu)), 0.001);
+  const bar = (cls, s) => `<i class="${cls}" style="width:${Math.max(1, s / max * 100)}%"></i>`;
+  let h = data.some(([, v]) => v.cpu) ? `<div class="skey"><span><i style="background:var(--green)"></i>GPU</span><span><i style="background:#55636a"></i>CPU</span></div>` : '';
+  h += data.map(([r, v]) => `<div class="srow2"><div><b>${esc(r.title)}</b><small>${esc(r.lib)}${v.cpu && r.cpu ? ` vs ${esc(r.cpu)}` : ''}</small></div>
+    <div class="sbars">${bar('g', v.gpu)}${v.cpu ? bar('c', v.cpu) : ''}</div>
+    <div class="snum">${v.cpu ? `<b>${speed(v.cpu / Math.max(v.cmp, 0.001))}</b><small>${fmtS(v.gpu)} · CPU ${fmtS(v.cpu)}</small>`
+                               : `<b class="plain">${fmtS(v.gpu)}</b><small>${esc(r.why || (r.cpu ? 'no CPU time recorded yet' : ''))}</small>`}</div></div>`).join('');
+  const gpu = sum(data, 'cmp'), cpu = sum(data, 'cpu');
+  h += cpu ? `<div class="stotal"><div><b>${fmtS(gpu)}</b><div class="note">on the GPU</div></div><div><b style="color:var(--muted)">${fmtS(cpu)}</b><div class="note">same steps on the CPU</div></div><div><b style="color:var(--green2)">${speed(cpu / Math.max(gpu, 0.001))}</b><div class="note">for the steps with a CPU time</div></div></div>`
+           : `<div class="stotal"><div><b>${fmtS(sum(data, 'gpu'))}</b><div class="note">data analysis on the GPU</div></div></div>`;
+  const model = sum(all, 'model'), parts = all.filter(([, v]) => v.model >= 0.05).map(([r, v]) => `${r.key === 'answer' ? 'language model' : r.key === 'docs' ? 'embedding and reranking' : esc(r.title.toLowerCase())} ${fmtT(v.model)}`);
+  if (model >= 0.05) h += `<div class="smodel"><b>${fmtT(model)}</b> waiting for models (${parts.join(', ')}). This part does not depend on where the data analysis runs.</div>`;
+  if (INFO.load_seconds != null) h += `<div class="smodel" style="border-top:0;padding-top:0;margin-top:.35rem">Loading and joining ${fmt(INFO.rows)} sales rows at start: <b>${fmtS(INFO.load_seconds)}</b> on the GPU${cpuT.load ? `, ${fmtS(cpuT.load)} on the CPU (<b style="color:var(--green2)">${speed(cpuT.load / Math.max(INFO.load_seconds, 0.001))}</b>)` : ''}.</div>`;
+  h += `<div class="note" style="margin-top:.6rem">${cpu ? 'CPU times were recorded once on this machine with pandas, scikit-learn and NetworkX, for outerwear in Texas. They are a reference for each step, not a re-run of this question.'
+                                                          : 'No CPU times recorded yet. Run the record-cpu step once to compare each data step with pandas, scikit-learn and NetworkX.'}</div>`;
+  $('#sbody').innerHTML = h;
 }
 function showAnswer(ev){
   Object.values(cards).forEach(o => o.classList.add('collapsed'));
-  used.answer = {gpu: ev.llm_seconds, cpu: ev.llm_seconds, compared: false}; setRail('answer', 'used'); speedPanel();
+  used.answer = {total: ev.llm_seconds, gpu: 0, model: ev.llm_seconds, cpu: 0, cmp: 0}; setRail('answer', 'used'); speedPanel();
   const h = $('#ahead'); h.remove();
   const g = ev.grounding;
   $('#abody').innerHTML = `<div class="ans">${md(ev.text)}</div>` +
@@ -526,10 +558,10 @@ async function boot(){
   catch (e) { $('#trace').innerHTML = `<div class="empty"><h1>The agent is not reachable.</h1><p>Start it with <code>python -m akf_agent serve --lab /path/to/lab</code> and reload this page.</p></div>`; return; }
   $('#status').innerHTML = `<i class="live"></i>${REPLAY ? 'Replay' : 'Live'} · ${fmt(INFO.rows)} sales rows · ${INFO.stores} stores in ${INFO.states.length} states · today is ${esc(INFO.today)}`;
   $('#tools').innerHTML = INFO.rail.map(r => `<div class="tool" id="tool-${r.key}"><em></em><b>${esc(r.title)}</b><span>${esc(r.lib)}</span></div>`).join('');
-  $('#try').insertAdjacentHTML('beforeend', INFO.suggestions.map(q => `<button type="button" class="qchip" data-q="${esc(q)}">${esc(q)}</button>`).join(''));
+  $('#try').insertAdjacentHTML('beforeend', INFO.suggestions.map(x => `<button type="button" class="qchip" data-q="${esc(x.q)}" title="Aimed at ${esc(x.libs)}. The agent still chooses the tools.">${esc(x.q)}<em>${esc(x.libs)}</em></button>`).join(''));
   $('#trace').innerHTML = `<div class="empty"><h1>Ask a question. <span>Watch the agent choose its tools.</span></h1><p>Each tool the agent calls appears here with what it ran, what it found and how long it took. The answer appears on the right.</p></div>`;
   $('#answer').innerHTML = `<div class="ptitle">Answer</div><div class="note">The answer appears here, with a check that its numbers come from the tools.</div>`;
-  $('#speed').innerHTML = `<div class="ptitle">Time to answer</div><div class="note">Time spent in each tool${Object.keys(INFO.cpu_times || {}).length ? ', next to the same step on CPU' : ''}.</div>`;
+  $('#speed').innerHTML = `<div class="ptitle">GPU vs CPU · data analysis</div><div class="note">Each data step's time on the GPU${Object.keys(INFO.cpu_times || {}).length ? ', next to the same step on the CPU' : ''}. Time spent waiting for models is shown apart.</div>`;
   $('#askForm').addEventListener('submit', e => { e.preventDefault(); ask($('#q').value); });
   document.addEventListener('click', e => { const b = e.target.closest('[data-q]'); if (b) ask(b.dataset.q); });
   if (window.AKF_AUTO) ask(window.AKF_AUTO);

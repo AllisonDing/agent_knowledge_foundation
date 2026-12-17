@@ -56,10 +56,16 @@ H&M keeps going after the story's "today" (Nov 17, 2019), so notebook 05 scores 
 1. **Hardware and OS:** Linux x86_64 with an NVIDIA GPU. 24 GB or more handles all 31M rows; set `SAMPLE_FRAC` in notebook 00 for smaller GPUs. Python 3.11 or later.
 2. **Install packages:** `pip install -r requirements.txt` (see the file for CUDA 12 vs 13 and the optional Polars packages).
 3. **NVIDIA API key:** `export NVIDIA_API_KEY=nvapi-...` from https://build.nvidia.com. It covers Nemotron Parse, Embed, Rerank and the LLM.
-4. **Kaggle:** put credentials in `~/.kaggle/kaggle.json` and accept the H&M competition rules.
-5. **Auto-Ontology (notebook 02):** Docker plus the steps in that notebook, then `export AUTO_ONTOLOGY_API_TOKEN=...`. If the service isn't running, notebook 02 applies the contract rule with DuckDB and says so.
+4. **Kaggle:** put credentials in `~/.kaggle/kaggle.json` and accept the H&M competition rules. `export KAGGLE_API_TOKEN=KGAT-...`
+5. **Auto-Ontology (notebook 02):** Docker plus the steps in that notebook, then `export AUTO_ONTOLOGY_API_TOKEN=auto_ontology_...`. If the service isn't running, notebook 02 applies the contract rule with DuckDB and says so.
 6. **Kumo-Forecast (notebook 05):** its own environment, set up as described at the top of that notebook. Notebook 05 runs it five times (the forecast, a lost-sales estimate and three backtests).
 7. **Kumo-Relational (optional, notebook 05 Part B):** `export KUMO_RELATIONAL_URL=...` pointing at a Kumo-Relational NIM.
 8. **CPU comparisons (notebook 04):** scikit-learn and NetworkX, if installed. The cells skip themselves if either is missing.
+9. **CPU vs. GPU timing (notebook 08 / `app.py`):** record the CPU timings first, then launch the web screen to see the CPU/GPU comparison:
+   ```bash
+   python app.py --lab . --prepare
+   python app.py --lab . --record-cpu
+   python app.py --lab . --port 8050
+   ```
 
 Model IDs and endpoints live at the top of `akf.py`. Override them with environment variables (`AKF_LLM_MODEL`, `AKF_EMBED_MODEL`, `AKF_RERANK_MODEL`, `AKF_PARSE_MODEL`) if they change.

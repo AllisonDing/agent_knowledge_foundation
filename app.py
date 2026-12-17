@@ -4,14 +4,21 @@ Put this file and index.html in the same folder, then:
 
     python app.py --lab /path/to/agent_knowledge_foundation_v3
 
-and open the address it prints. The lab folder is the one that holds akf.py and the artifacts/
-directory, so run its notebooks 00-07 once first and set NVIDIA_API_KEY. If app.py and index.html sit
-inside the lab folder, `python app.py` is enough.
+and open the address it prints (port 8050 unless you pass --port). The lab folder is the one that holds
+akf.py and the artifacts/ directory, so its notebooks 00-06 must have run once, and NVIDIA_API_KEY must be
+set. If app.py and index.html sit inside the lab folder, `python app.py` is enough.
+
+    python app.py --lab PATH --prepare
+
+runs notebooks 00-06 for you first, unattended, when their results are missing, and then starts the app.
+Keys come from the environment (NVIDIA_API_KEY, KAGGLE_API_TOKEN, optionally AUTO_ONTOLOGY_API_TOKEN), and
+the one-time Kumo-Forecast setup from notebook 05 must already be done. It continues where it stopped.
 
     python app.py --lab PATH --record-cpu
 
-times the two cuDF tools on pandas (same code, on the CPU) and saves the seconds, so the screen can
-show "same step on CPU" next to the GPU time. Run it once; it is slow and needs several GB of memory.
+loads the same tables with pandas and times the data steps on the CPU (pandas, scikit-learn, NetworkX),
+so the screen can show each step's CPU time next to its GPU time. Run it once; it is slow and needs
+several GB of memory. scikit-learn, networkx and scipy must be installed for the last two steps.
 
 How it fits together:
   1. Lab     loads the lab's tables once (cuDF) and turns names such as "outerwear" or "Texas" into data filters
@@ -22,9 +29,11 @@ How it fits together:
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import threading
@@ -35,7 +44,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 PAGE = Path(__file__).resolve().parent / "index.html"
 
 
@@ -63,10 +72,15 @@ class Lab:
 
         self.akf, self.engine, self.dir = akf, engine, lab_dir
         if engine == "gpu":
+            try:                        # Load cuVS before cuDF. Where conda and pip CUDA packages are mixed, cuDF
+                import cuvs.neighbors   # can load an older nvJitLink first, and cuVS and cuGraph then fail to import.
+            except ImportError:
+                pass
             import cudf as xdf
         else:
             xdf = pd
         self.today = pd.Timestamp(akf.AS_OF)
+        self.xdf, started = xdf, time.time()
 
         tx = xdf.read_parquet(akf.ART / "transactions.parquet",
                               columns=["t_dat", "week", "customer_idx", "article_id", "store_id"])
@@ -75,6 +89,8 @@ class Lab:
                                     columns=["article_id", "product_type_name", "garment_group_name"])
         stores = xdf.read_parquet(akf.ART / "stores.parquet")
         self.stores_pd = to_pd(stores)
+        by_article = to_pd(articles).set_index("article_id")
+        self.article_group, self.article_type = by_article["garment_group_name"], by_article["product_type_name"]
         self.groups = sorted(to_pd(articles["garment_group_name"]).dropna().unique().tolist())
         self.types = sorted(to_pd(articles["product_type_name"]).dropna().unique().tolist())
         group_ids = xdf.DataFrame({"garment_group_name": self.groups, "node": list(range(len(self.groups)))})
@@ -83,6 +99,7 @@ class Lab:
         self.sales = (tx.merge(articles, on="article_id").merge(group_ids, on="garment_group_name")
                         .merge(stores[["store_id", "state"]], on="store_id"))
         self.rows = int(len(self.sales))
+        self.load_seconds = round(time.time() - started, 2)          # reading and joining the tables
 
         path = akf.ART / "outerwear_definition.json"
         self.definition = akf.load_json(path.name) if path.exists() else None
@@ -127,6 +144,15 @@ class Lab:
         return str(self.stores_pd.set_index("store_id").loc[store_id, "store_name"])
 
     @property
+    def xp(self):
+        """The array library that matches the engine: CuPy on the GPU, NumPy on the CPU."""
+        if self.engine == "gpu":
+            import cupy
+            return cupy
+        import numpy
+        return numpy
+
+    @property
     def retriever(self):
         if self._retriever is None:
             self._retriever = self.akf.DocRetriever()      # Nemotron Embed -> cuVS -> Nemotron Rerank
@@ -134,7 +160,8 @@ class Lab:
 
 # ==================================================================================================
 # 2. The tools. Each takes the Lab plus plain arguments and returns {finding, llm, view}.
-#    The DataFrame steps use only the pandas API, so the same code runs on cuDF (GPU) and pandas (CPU).
+#    Every data step runs on either engine: cuDF, cuML, cuGraph and CuPy on the GPU; pandas, scikit-learn,
+#    NetworkX and NumPy on the CPU.
 # ==================================================================================================
 
 WINDOW_WEEKS, BASE_WEEKS = 3, 4          # "during" = the last 3 complete weeks; "before" = the 4 weeks before them
@@ -183,9 +210,12 @@ def scan_anomalies(lab, weeks: int = 6):
     """Score every state x garment group against the typical state, last `weeks` weeks vs the 8 before."""
     last = _last_week(lab.today)
     first = last - pd.Timedelta(weeks=weeks + 8 - 1)
-    s = lab.sales
-    wk = to_pd(s[(s["week"] >= first) & (s["week"] <= last)]
-               .groupby(["week", "state", "garment_group_name"]).size().reset_index(name="units"))
+    # The heavy step: every sale in the history, counted by week, state and category, with distinct shoppers
+    full = to_pd(lab.sales.groupby(["week", "state", "garment_group_name"])
+                 .agg({"article_id": "count", "customer_idx": "nunique"}).reset_index()
+                 ).rename(columns={"article_id": "units", "customer_idx": "shoppers"})
+    full = full[full["week"] <= last]
+    wk = full[full["week"] >= first]
     # Small from here on (weeks x states x categories), so the scoring is plain pandas on either engine
     units = wk.pivot_table(index="week", columns=["garment_group_name", "state"], values="units", fill_value=0).sort_index()
     base = units.iloc[:-weeks].mean()
@@ -210,7 +240,8 @@ def scan_anomalies(lab, weeks: int = 6):
                "flagged": False if pd.isna(flag.loc[g, st]) else bool(flag.loc[g, st])} for st in states] for g in lab.groups]
     top = out[out["flagged"]].sort_values(["weeks_flagged", "worst_z"], ascending=False).head(8)
     flagged = [{"category": r["garment_group_name"], "state": r["state"], "change_vs_typical_state_pct": round(float(r["pct"]), 1),
-                "weeks_flagged": int(r["weeks_flagged"]), "first_week_flagged": _iso(r["first_week"])}
+                "weeks_flagged": int(r["weeks_flagged"]), "first_week_flagged": _iso(r["first_week"]),
+                **_context(full, r["garment_group_name"], r["state"], last)}
                for _, r in top.iterrows()]
     n = int(len(out))
     if flagged:
@@ -220,10 +251,29 @@ def scan_anomalies(lab, weeks: int = 6):
     else:
         finding = f"Nothing unusual: all {n} state and category series are within their normal range."
     return {"finding": finding,
-            "llm": {"series_scanned": n, "weeks_scanned": weeks, "flagged": flagged,
+            "llm": {"series_scanned": n, "weeks_scanned": weeks, "sales_rows_read": lab.rows,
+                    "weeks_of_history": int(full["week"].nunique()), "flagged": flagged,
                     "method": "each state's units per garment group, relative to the typical (median) state and to the 8 weeks before"},
             "view": {"kind": "heatmap", "states": states, "groups": lab.groups, "cells": cells, "top": flagged,
-                     "series": n, "weeks": weeks}}
+                     "series": n, "weeks": weeks, "rows": lab.rows, "history_weeks": int(full["week"].nunique())}}
+
+
+def _context(full, category, state, last):
+    """Two more facts for a flagged series, both from the full history: against last year, and shoppers."""
+    f = full[full["garment_group_name"] == category]
+
+    def share(end):                 # the state's share of the chain's units for this category, over 3 weeks
+        w = f[(f["week"] > end - pd.Timedelta(weeks=WINDOW_WEEKS)) & (f["week"] <= end)]
+        total = w["units"].sum()
+        return w.loc[w["state"] == state, "units"].sum() / total if total else 0
+
+    now, last_year = share(last), share(last - pd.Timedelta(weeks=52))
+    st = f[f["state"] == state].set_index("week")["shoppers"]
+    during = last - pd.Timedelta(weeks=WINDOW_WEEKS - 1)
+    b = st[(st.index >= during - pd.Timedelta(weeks=BASE_WEEKS)) & (st.index < during)].mean()
+    d = st[st.index >= during].mean()
+    return {"share_of_chain_vs_same_weeks_last_year_pct": round(float((now / last_year - 1) * 100), 1) if last_year else None,
+            "shoppers_per_week_change_pct": round(float((d / b - 1) * 100), 1) if b and b == b else None}
 
 
 # ------------------------------------------------------------------ cuDF: measure one category in one region
@@ -234,8 +284,9 @@ def measure_sales(lab, category: str, state: str | None = None, stores: list | N
     s = lab.sales
     s = s[s[cat["column"]].isin(cat["values"]) & (s["week"] > last - pd.Timedelta(weeks=12)) & (s["week"] <= last)]
     s = s.assign(in_region=s["store_id"].isin(ids))
-    wk = to_pd(s.groupby(["week", "in_region"]).size().reset_index(name="units")).pivot(
-        index="week", columns="in_region", values="units").fillna(0).sort_index()
+    g = to_pd(s.groupby(["week", "in_region"]).agg({"article_id": "count", "customer_idx": "nunique"}).reset_index())
+    wk = g.pivot(index="week", columns="in_region", values="article_id").fillna(0).sort_index()
+    sh = g.pivot(index="week", columns="in_region", values="customer_idx").fillna(0).sort_index()
     r = s[s["in_region"] & (s["week"] >= before)]
     by_store = to_pd(r.assign(period=r["week"] >= during).groupby(["store_id", "period"]).size().reset_index(name="units"))
 
@@ -249,6 +300,12 @@ def measure_sales(lab, category: str, state: str | None = None, stores: list | N
     region, rest = change(True), change(False)
     if region is None:
         raise ValueError(f"No {cat['label']} sales in {label} in the last 12 weeks.")
+    # Fewer shoppers, or fewer units per shopper?
+    sb = float(sh.loc[(sh.index >= before) & (sh.index < during), True].mean())
+    sd = float(sh.loc[sh.index >= during, True].mean())
+    shoppers = {"per_week_before": round(sb), "per_week_during": round(sd), "pct_change": round((sd / sb - 1) * 100, 1) if sb else None,
+                "units_per_shopper_before": round(region["before"] / sb, 2) if sb else None,
+                "units_per_shopper_during": round(region["during"] / sd, 2) if sd else None}
     rows = []
     for sid, g in by_store.groupby("store_id"):
         b = g.loc[~g["period"], "units"].sum() / BASE_WEEKS
@@ -272,22 +329,38 @@ def measure_sales(lab, category: str, state: str | None = None, stores: list | N
                     "window": [_iso(during), _iso(last + pd.Timedelta(days=6))],
                     "units_per_week_before": region["before"], "units_per_week_during": region["during"],
                     "pct_change": region["pct"], "rest_of_chain_pct_change": rest["pct"] if rest else None,
-                    "difference_vs_rest_of_chain_pts": gap, "by_store": rows},
+                    "difference_vs_rest_of_chain_pts": gap, "shoppers": shoppers, "by_store": rows},
             "view": {"kind": "series", "weeks": [_iso(w) for w in wk.index], "series": series,
-                     "window": [_iso(during), _iso(last)], "stores": rows, "certified": cat["certified"],
+                     "window": [_iso(during), _iso(last)], "stores": rows, "certified": cat["certified"], "shoppers": shoppers,
                      "note": f"units per week; the {BASE_WEEKS} weeks before the window = 100"}}
 
 
 # ------------------------------------------------------------------ Nemotron Embed -> cuVS -> Nemotron Rerank
 def search_documents(lab, query: str):
-    hits = lab.retriever.search(query, top_n=4)
+    r, akf, timing = lab.retriever, lab.akf, None
+    if hasattr(r, "index"):                    # the three stages one by one, so each can be timed
+        t0 = time.time()
+        q = akf.embed([query], input_type="query")                                    # Nemotron Embed (model call)
+        t1 = time.time()
+        _, nbrs = akf.search_index(r.index, q, k=min(20, len(r.chunks)))              # cuVS on the GPU
+        t2 = time.time()
+        cands = r.chunks.iloc[nbrs[0]].reset_index(drop=True)
+        best = akf.rerank(query, cands["text"].tolist(), top_n=4)                     # Nemotron Rerank (model call)
+        timing = {"model": (t1 - t0) + (time.time() - t2), "gpu": t2 - t1}
+        hits = [{"source": cands.loc[i, "source"], "page": int(cands.loc[i, "page"]), "text": cands.loc[i, "text"],
+                 "score": round(float(score), 3)} for i, score in best]
+    else:
+        hits = r.search(query, top_n=4)
+    indexed = int(len(r.chunks)) if hasattr(r, "chunks") else None
+    extra = {"indexed": indexed, "search_ms": round(timing["gpu"] * 1000, 1) if timing else None}
     if not hits:
         return {"finding": "No matching passages.", "llm": {"query": query, "passages": []},
-                "view": {"kind": "evidence", "hits": []}}
+                "view": {"kind": "evidence", "hits": [], **extra}, "timing": timing}
     return {"finding": f"{len(hits)} passages found. Best match: {hits[0]['source']} p.{hits[0]['page']}.",
             "llm": {"query": query, "passages": [{**h, "text": h["text"][:900]} for h in hits]},
             "view": {"kind": "evidence", "hits": [{"source": h["source"], "page": int(h["page"]),
-                                                  "text": " ".join(h["text"].split())[:260]} for h in hits]}}
+                                                  "text": " ".join(h["text"].split())[:260]} for h in hits], **extra},
+            "timing": timing}
 
 
 def _host(x):
@@ -295,10 +368,61 @@ def _host(x):
     return x.get() if hasattr(x, "get") else np.asarray(x)
 
 
-# ------------------------------------------------------------------ cuML: which stores, cuDF: which products
+def _ml(lab):
+    """k-means and the silhouette score: cuML on the GPU, scikit-learn on the CPU. Same calls either way."""
+    if lab.engine == "gpu":
+        from cuml.cluster import KMeans
+        from cuml.metrics.cluster import silhouette_score
+    else:
+        from sklearn.cluster import KMeans
+        from sklearn.metrics import silhouette_score
+    return KMeans, silhouette_score
+
+
+def _shopper_groups(lab, cat, ids, before, during, k=6):
+    """Group every regular shopper by what they buy (k-means on their category mix), then see which groups cut back."""
+    KMeans, _ = _ml(lab)
+    xp, s, G = lab.xp, lab.sales, len(lab.groups)
+    h = s[(s["week"] >= before - pd.Timedelta(weeks=26)) & (s["week"] < before)]       # the half year before the comparison
+    n = int(s["customer_idx"].max()) + 1
+    mix = xp.bincount(h["customer_idx"].values.astype("int64") * G + h["node"].values, minlength=n * G).reshape(n, G)
+    regular = xp.nonzero(mix.sum(axis=1) >= 3)[0]                                        # at least 3 purchases
+    if len(regular) < 50 * k:
+        return None
+    X = mix[regular].astype("float32")
+    X = X / X.sum(axis=1, keepdims=True)                                                 # each shopper's mix adds up to 1
+    labels = xp.asarray(KMeans(n_clusters=k, random_state=0, n_init=3).fit_predict(X)).astype("int32")
+    group = xp.full(n, k, dtype="int32")                                                 # k = shoppers with little history
+    group[regular] = labels
+    r = s[s[cat["column"]].isin(cat["values"]) & (s["week"] >= before)]
+    code = (group[r["customer_idx"].values] * 4 + r["store_id"].isin(ids).values.astype("int32") * 2
+            + (r["week"] >= during).values.astype("int32"))
+    units = _host(xp.bincount(code, minlength=(k + 1) * 4)).reshape(k + 1, 2, 2)         # group x in region x during
+    sizes = _host(xp.bincount(labels, minlength=k))
+    rows = []
+    for j in range(k + 1):
+        if j < k:
+            top = np.argsort(-_host(X[labels == j].mean(axis=0)))[:2] if sizes[j] else []
+            name = "Mostly " + " and ".join(lab.groups[int(i)] for i in top)
+        else:
+            name = "New or occasional shoppers"
+        rb, rd = units[j, 1, 0] / BASE_WEEKS, units[j, 1, 1] / WINDOW_WEEKS              # in the region: before, during
+        ob, od = units[j, 0, 0] / BASE_WEEKS, units[j, 0, 1] / WINDOW_WEEKS              # in the other stores
+        lost = rb * (od / ob if ob else 1) - rd                                          # what the other stores imply, minus actual
+        rows.append({"group": name, "shoppers": int(sizes[j]) if j < k else None,
+                     "region_pct_change": round(float((rd / rb - 1) * 100), 1) if rb else None,
+                     "other_stores_pct_change": round(float((od / ob - 1) * 100), 1) if ob else None,
+                     "units_lost_per_week": round(float(lost))})
+    total = sum(max(x["units_lost_per_week"], 0) for x in rows)
+    for x in rows:
+        x["share_of_shortfall_pct"] = round(max(x["units_lost_per_week"], 0) / total * 100) if total > 0 else None
+    rows.sort(key=lambda x: -x["units_lost_per_week"])
+    return {"shoppers_grouped": int(len(regular)), "total_lost_per_week": total, "groups": rows}
+
+
+# ------------------------------------------------------------------ cuML: which stores and shoppers, cuDF: which products
 def explain_drivers(lab, category: str, state: str | None = None):
-    from cuml.cluster import KMeans
-    from cuml.metrics.cluster import silhouette_score
+    KMeans, silhouette_score = _ml(lab)
 
     cat = lab.category(category)
     before, during, last = _windows(lab)
@@ -350,18 +474,39 @@ def explain_drivers(lab, category: str, state: str | None = None):
                    f"at {by_cluster[worst]:.0f}% of the typical store.")
     else:
         finding = f"No group of stores stands out for {cat['label']}: every store moved with the chain."
+    shoppers = _shopper_groups(lab, cat, ids, before, during) if ids else None
+    if shoppers and shoppers["total_lost_per_week"] > 0:
+        lead = shoppers["groups"][0]
+        if lead["share_of_shortfall_pct"] >= 60:
+            finding += f" {lead['share_of_shortfall_pct']}% of the shortfall comes from one shopper group: {lead['group'].lower()}."
+        else:
+            finding += (f" The shortfall is spread across shopper groups (the largest has {lead['share_of_shortfall_pct']}%), "
+                        "so it is not one kind of shopper leaving.")
     return {"finding": finding,
             "llm": {"category": cat["label"], "method": "k-means on each store's weekly curve relative to the typical store",
                     "clusters": k, "silhouette_by_k": silhouette, "affected_stores": [r for r in rows if r["affected"]],
                     "unaffected_stores_in_state": [r["store"] for r in rows if state and r["state"] == lab.region(state)[0] and not r["affected"]],
-                    "products_that_moved_most": products},
-            "view": {"kind": "stores", "k": k, "silhouette": silhouette, "stores": rows, "products": products}}
+                    "products_that_moved_most": products,
+                    "shopper_groups": {**shoppers, "method": "k-means on each shopper's category mix over the 26 weeks before"} if shoppers else None},
+            "view": {"kind": "stores", "k": k, "silhouette": silhouette, "stores": rows, "products": products, "shoppers": shoppers}}
+
+
+def _pagerank(lab, edges):
+    """PageRank of a weighted "bought next" graph: cuGraph on the GPU, NetworkX on the CPU -> a score per product."""
+    if len(edges) == 0:
+        return pd.Series(dtype="float64")
+    if lab.engine == "gpu":
+        import cugraph
+        g = cugraph.Graph(directed=True)
+        g.from_cudf_edgelist(edges, source="article_id", destination="next_id", edge_attr="weight", store_transposed=True)
+        return to_pd(cugraph.pagerank(g, alpha=0.85)).set_index("vertex")["pagerank"]
+    import networkx as nx
+    g = nx.from_pandas_edgelist(edges, "article_id", "next_id", edge_attr="weight", create_using=nx.DiGraph)
+    return pd.Series(nx.pagerank(g, alpha=0.85, weight="weight"), dtype="float64")
 
 
 # ------------------------------------------------------------------ cuGraph + cuDF: where demand went
 def trace_demand(lab, category: str, state: str | None = None, stores: list | None = None):
-    import cugraph
-
     cat = lab.category(category)
     if cat["column"] != "garment_group_name":
         raise ValueError("trace_demand works on garment groups. Use one of: " + ", ".join(lab.groups))
@@ -382,32 +527,52 @@ def trace_demand(lab, category: str, state: str | None = None, stores: list | No
     gap = reg_dur - reg_pre * (ctl_dur / ctl_pre)               # actual minus expected, per week
     lost = float(-gap[group])
 
-    # 2) Where shoppers' next baskets went: PageRank on the category-to-category graph (cuGraph)
-    def pagerank(t):
-        b = t[["customer_idx", "t_dat", "node"]].drop_duplicates().sort_values(["customer_idx", "t_dat"])
-        b["next_node"] = b.groupby("customer_idx")["node"].shift(-1)
-        e = b.dropna(subset=["next_node"])
-        e = e[e["node"] != e["next_node"]]
-        e = e.groupby(["node", "next_node"]).size().reset_index(name="weight")
-        e["next_node"] = e["next_node"].astype("int32")
+    # 2) Where shoppers went next: PageRank on the product-to-product graph (cuGraph), then summed by category
+    sizes = []
+
+    def flow(t):
+        b = t[["customer_idx", "t_dat", "article_id"]].drop_duplicates().sort_values(["customer_idx", "t_dat"])
+        b["next_id"] = b.groupby("customer_idx")["article_id"].shift(-1)
+        e = b.dropna(subset=["next_id"])
+        e = e[e["article_id"] != e["next_id"]]
+        e = e.groupby(["article_id", "next_id"]).size().reset_index(name="weight")
+        e["next_id"] = e["next_id"].astype(e["article_id"].dtype)
         e["weight"] = e["weight"].astype("float32")
-        g = cugraph.Graph(directed=True)
-        g.from_cudf_edgelist(e, source="node", destination="next_node", edge_attr="weight", store_transposed=True)
-        return to_pd(cugraph.pagerank(g, alpha=0.85)).set_index("vertex")["pagerank"]
+        scores = _pagerank(lab, e)
+        sizes.append((int(len(e)), int(len(scores))))
+        return scores
 
-    pr = pd.DataFrame({name: pagerank(s[(s["in_region"] == r) & (s["period"] == p)])
-                       for name, r, p in [("reg_pre", True, False), ("reg_dur", True, True),
-                                          ("ctl_pre", False, False), ("ctl_dur", False, True)]})
-    pr.index = [lab.groups[int(i)] for i in pr.index]
-    excess = ((pr["reg_dur"] / pr["reg_pre"] - 1) - (pr["ctl_dur"] / pr["ctl_pre"] - 1)) * 100
+    runs = {name: flow(s[(s["in_region"] == r) & (s["period"] == p)])
+            for name, r, p in [("reg_pre", True, False), ("reg_dur", True, True),
+                               ("ctl_pre", False, False), ("ctl_dur", False, True)]}
 
-    gainers = excess.drop(group, errors="ignore").sort_values(ascending=False).head(3)
+    def shift(by, rest_only=False, min_share=0.0):
+        """Change in each label's share of shopper flow, against the other stores, in points."""
+        cols = {}
+        for name, pr in runs.items():
+            if rest_only:          # leave the category itself out and look at shares among the rest: its own fall lifts every other share
+                pr = pr[lab.article_group.reindex(pr.index).to_numpy() != group]
+                pr = pr / pr.sum()
+            cols[name] = pr.groupby(by.reindex(pr.index).to_numpy()).sum()
+        m = pd.DataFrame(cols)
+        m = m[m["reg_pre"] >= min_share]
+        x = ((m["reg_dur"] / m["reg_pre"] - 1) - (m["ctl_dur"] / m["ctl_pre"] - 1)) * 100
+        return x.replace([np.inf, -np.inf], np.nan).dropna()
+
+    own = shift(lab.article_group).get(group)                       # the category's own share of flow
+    excess = shift(lab.article_group, rest_only=True)               # every other category, as shares among themselves
+    types = [{"product_type": name, "excess_pts": round(float(v), 1)}
+             for name, v in shift(lab.article_type, rest_only=True, min_share=0.01).sort_values(ascending=False).head(5).items() if v >= 3]
+    links, products = max(sizes)
+
+    # A destination has to gain both units and shopper flow. The units decide the order.
     to = [{"category": name, "extra_units_per_week": round(float(gap[name])),
            "share_of_lost_pct": round(float(gap[name] / lost * 100), 1) if lost > 0 else None,
            "shopper_flow_change_pts": round(float(pts), 1)}
-          for name, pts in gainers.items() if pts >= 3 and lost > 0 and gap.get(name, 0) >= 0.10 * lost]
+          for name, pts in excess.drop(group, errors="ignore").items() if pts >= 3 and lost > 0 and gap.get(name, 0) >= 0.10 * lost]
+    to = sorted(to, key=lambda x: -x["extra_units_per_week"])[:3]
     flow = [{"category": name, "excess_pts": round(float(v), 1)} for name, v in excess.sort_values().items()]
-    losses = [x for x in flow if x["excess_pts"] < 0][:3]
+    losses = ([{"category": group, "excess_pts": round(float(own), 1)}] if own is not None and own < 0 else []) + [x for x in flow if x["excess_pts"] < 0][:2]
     gains = [x for x in reversed(flow) if x["excess_pts"] > 0][:3]
     if lost > 0 and to:
         finding = (f"{label} sold {lost:,.0f} fewer {group} units a week than the other stores imply. "
@@ -418,10 +583,12 @@ def trace_demand(lab, category: str, state: str | None = None, stores: list | No
         finding = f"No shortfall for {group} in {label} against the other stores."
     return {"finding": finding,
             "llm": {"category": group, "region": label, "units_lost_per_week_vs_other_stores": round(lost),
-                    "demand_went_to": to, "note": "The first destination is the strongest signal; smaller shares may be noise.",
-                    "shopper_flow_shift_pts": {"largest_losses": losses, "largest_gains": gains}},
+                    "demand_went_to": to, "note": "The first destination is the strongest signal; smaller shares may be noise. Flow changes for the other "
+                            "categories are shares among themselves, so the lost category's own fall does not lift them all.",
+                    "shopper_flow_shift_pts": {"largest_losses": losses, "largest_gains": gains},
+                    "product_types_that_gained_flow": types, "graph": {"products": products, "links": links}},
             "view": {"kind": "flows", "category": group, "region": label, "lost": round(lost), "to": to,
-                     "losses": losses, "gains": gains}}
+                     "losses": losses, "gains": gains, "types": types, "graph": {"products": products, "links": links}}}
 
 
 # ------------------------------------------------------------------ Kumo-Forecast
@@ -488,7 +655,7 @@ def forecast_demand(lab, category: str = "outerwear", state: str | None = None, 
         index="t_dat", columns="store_id", values="units")
     daily = daily.reindex(pd.date_range(daily.index.min(), lab.today, freq="D")).fillna(0.0).astype("float32")
 
-    saved, accuracy = lab.akf.ART / "forecast_daily.parquet", None
+    saved, accuracy, model_seconds = lab.akf.ART / "forecast_daily.parquet", None, 0.0
     if cat["certified"] and saved.exists() and weeks <= 4:
         f = pd.read_parquet(saved)
         fc = f[f["series"] == "forecast"].set_index("date")[list(daily.columns)].iloc[:weeks * 7]
@@ -497,7 +664,9 @@ def forecast_demand(lab, category: str = "outerwear", state: str | None = None, 
             j = lab.akf.load_json("level5_forecast.json")
             accuracy = {"kumo_wape_pct": j.get("wape_pct"), "naive_wape_pct": j.get("naive_wape_pct")}
     else:
+        t0 = time.time()
         fc, source = _kumo(lab, daily, weeks * 7), "Kumo-Forecast, run now"
+        model_seconds = time.time() - t0
 
     hist_w = daily.sum(axis=1).to_numpy()[-70:].reshape(-1, 7).sum(axis=1)
     fc_w = fc.sum(axis=1).to_numpy().reshape(-1, 7).sum(axis=1)
@@ -517,7 +686,8 @@ def forecast_demand(lab, category: str = "outerwear", state: str | None = None, 
                     "change_pct": round(change), "weekly_forecast": [round(float(v)) for v in fc_w], "accuracy": accuracy, "by_store": rows},
             "view": {"kind": "forecast", "weeks": [_iso(d) for d in starts],
                      "history": [round(float(v)) for v in hist_w], "forecast": [round(float(v)) for v in fc_w],
-                     "stores": rows, "source": source, "accuracy": accuracy}}
+                     "stores": rows, "source": source, "accuracy": accuracy},
+            "timing": {"model": model_seconds}}
 
 
 # ------------------------------------------------------------------ cuOpt: the transfer plan, re-solved on demand
@@ -555,12 +725,13 @@ _STATE = {"type": "string", "description": "US state code or name, for example T
 _STORES = {"type": "array", "items": {"type": "string"}, "description": "Store ids (TX-HOU-01) or city names (Houston)."}
 
 TOOLS = [
-    {"name": "define_term", "rail": "terms", "title": "Define terms", "lib": "Auto-Ontology", "fn": define_term,
+    {"name": "define_term", "rail": "terms", "title": "Define terms", "lib": "Auto-Ontology", "fn": define_term, "gpu": False,
      "description": "The certified definition of a business term such as 'outerwear': the column rule, synonyms and source.",
      "params": {"term": {"type": "string"}}, "required": ["term"]},
     {"name": "scan_anomalies", "rail": "scan", "title": "Scan sales", "lib": "cuDF", "fn": scan_anomalies,
-     "description": "Scan every state and garment group for unusual moves in the last six weeks. Use it first when the question "
-                    "does not say where or when the problem is.", "params": {}, "required": []},
+     "description": "Scan every state and garment group for unusual moves in the last six weeks, using the whole sales history. For "
+                    "each flagged series it also gives the change against the same weeks last year and in shoppers. Use it first "
+                    "when the question does not say where or when the problem is.", "params": {}, "required": []},
     {"name": "measure_sales", "rail": "scan", "title": "Scan sales", "lib": "cuDF", "fn": measure_sales,
      "description": "Weekly units for one category in one state or set of stores, the last 3 weeks against the 4 before, "
                     "compared with the rest of the chain and broken down by store.",
@@ -568,12 +739,13 @@ TOOLS = [
     {"name": "search_documents", "rail": "docs", "title": "Search documents", "lib": "Nemotron + cuVS", "fn": search_documents,
      "description": "Search promo calendars, supplier contracts and store policies. Returns passages to cite as [file p.N].",
      "params": {"query": {"type": "string"}}, "required": ["query"]},
-    {"name": "explain_drivers", "rail": "drivers", "title": "Explain drivers", "lib": "cuML", "fn": explain_drivers,
-     "description": "Which stores drive a category's change (clustering of store sales curves) and which product types moved most.",
+    {"name": "explain_drivers", "rail": "drivers", "title": "Explain drivers", "lib": "cuDF + cuML", "fn": explain_drivers,
+     "description": "Which stores drive a category's change (clustering of store sales curves), which product types moved most, and "
+                    "which groups of shoppers cut back (clustering of every regular shopper by what they buy).",
      "params": {"category": _CATEGORY, "state": _STATE}, "required": ["category"]},
-    {"name": "trace_demand", "rail": "graph", "title": "Trace demand", "lib": "cuGraph", "fn": trace_demand,
-     "description": "Where lost demand for a garment group went: units lost against other stores, and which categories gained "
-                    "shopper flow. Needs a state or a list of stores.",
+    {"name": "trace_demand", "rail": "graph", "title": "Trace demand", "lib": "cuDF + cuGraph", "fn": trace_demand,
+     "description": "Where lost demand for a garment group went: units lost against other stores, and which categories and product "
+                    "types gained shopper flow on the graph of what shoppers buy next. Needs a state or a list of stores.",
      "params": {"category": _CATEGORY, "state": _STATE, "stores": _STORES}, "required": ["category"]},
     {"name": "forecast_demand", "rail": "fcst", "title": "Forecast", "lib": "Kumo", "fn": forecast_demand,
      "description": "Zero-shot forecast of weekly units for a category, for all stores or a state or set of stores.",
@@ -585,10 +757,15 @@ TOOLS = [
      "params": {"category": _CATEGORY, "max_units_out_per_store": {"type": "integer"}}, "required": []},
 ]
 BY_NAME = {t["name"]: t for t in TOOLS}
-RAIL = [{"key": "terms", "title": "Define terms", "lib": "Auto-Ontology"}, {"key": "scan", "title": "Scan sales", "lib": "cuDF"},
-        {"key": "docs", "title": "Search documents", "lib": "Nemotron + cuVS"}, {"key": "drivers", "title": "Explain drivers", "lib": "cuML"},
-        {"key": "graph", "title": "Trace demand", "lib": "cuGraph"}, {"key": "fcst", "title": "Forecast", "lib": "Kumo"},
-        {"key": "plan", "title": "Plan", "lib": "cuOpt"}, {"key": "answer", "title": "Write answer", "lib": "Nemotron LLM"}]
+# "cpu" names the CPU library a step is timed against. "why" says why a step has no CPU comparison.
+RAIL = [{"key": "terms", "title": "Define terms", "lib": "Auto-Ontology", "why": "a lookup of the certified term, no GPU step"},
+        {"key": "scan", "title": "Scan sales", "lib": "cuDF", "cpu": "pandas"},
+        {"key": "docs", "title": "Search documents", "lib": "Nemotron + cuVS", "why": "the passage index is too small for the GPU to matter"},
+        {"key": "drivers", "title": "Explain drivers", "lib": "cuDF + cuML", "cpu": "pandas + scikit-learn"},
+        {"key": "graph", "title": "Trace demand", "lib": "cuDF + cuGraph", "cpu": "pandas + NetworkX"},
+        {"key": "fcst", "title": "Forecast", "lib": "Kumo", "why": "the forecast comes from a model; only its data preparation is timed here"},
+        {"key": "plan", "title": "Plan", "lib": "cuOpt", "why": "a small problem, solved in a fraction of a second"},
+        {"key": "answer", "title": "Write answer", "lib": "Nemotron LLM"}]
 
 
 def schemas():
@@ -604,6 +781,7 @@ SYSTEM = """You are a retail merchandising analyst for a US apparel chain with 1
 You work by calling tools. Never invent figures: every number in your answer must come from a tool result, and documents are cited as [file p.N].
 Tools take a category (a certified business term such as outerwear, or a garment group name) and a region (a state code, or a list of stores).
 For a broad request, call scan_anomalies first, then investigate the largest flagged series with measure_sales, explain_drivers, search_documents, trace_demand, forecast_demand and plan_transfers, as far as each applies.
+For a question about one thing (a definition, a document, a forecast, where demand went, who is affected), call the one tool that answers it.
 If the question changes a rule, for example the weekly shipping cap, call plan_transfers with the new value.
 If a tool returns an error, read it, then correct the call or say what is missing. Stop calling tools once you can answer.
 Answer concisely in Markdown. For an investigation use these headings: **What happened**, **Why**, **Where the demand went**, **What happens next**, **Recommended actions**. For a narrow question, answer it directly.
@@ -667,15 +845,18 @@ def run(lab, question: str, max_turns: int = 14, cpu_times: dict | None = None):
                 if spec is None:
                     raise ValueError(f"Unknown tool '{name}'. Available: {', '.join(BY_NAME)}")
                 out = spec["fn"](lab, **args)
-                ok, for_model, finding, view = True, out["llm"], out["finding"], out["view"]
+                ok, for_model, finding, view, timing = True, out["llm"], out["finding"], out["view"], out.get("timing") or {}
             except Exception as e:                      # hand the error to the model so it can correct the call
-                ok, finding = False, f"{type(e).__name__}: {e}"
+                ok, finding, timing = False, f"{type(e).__name__}: {e}", {}
                 for_model, view = {"error": finding}, {"kind": "error", "message": finding}
             seconds = time.time() - t0
+            model = min(seconds, timing.get("model", 0.0))
+            gpu = timing.get("gpu", seconds - model) if ok and spec.get("gpu", True) else 0.0
             tool_seconds += seconds
             results.append(for_model)
             yield {"type": "tool_result", "id": n, "tool": name, "rail": spec["rail"] if spec else "answer", "ok": ok,
-                   "seconds": round(seconds, 2), "cpu_seconds": cpu_times.get(name), "finding": finding, "view": view}
+                   "seconds": round(seconds, 2), "gpu_seconds": round(gpu, 3), "model_seconds": round(model, 2),
+                   "cpu_seconds": cpu_times.get(name) if ok else None, "finding": finding, "view": view}
             messages.append({"role": "tool", "tool_call_id": call.id, "content": json.dumps(for_model, default=str)[:8000]})
     yield {"type": "answer", "text": "I stopped after too many tool calls without reaching an answer.",
            "grounding": check_grounding("", results), "llm_seconds": round(llm_seconds, 2),
@@ -685,11 +866,15 @@ def run(lab, question: str, max_turns: int = 14, cpu_times: dict | None = None):
 # 4. The web server:  GET /  the screen   GET /api/info  what is loaded   POST /api/ask  events for one question
 # ==================================================================================================
 
-SUGGESTIONS = ["Why did outerwear sales drop in Texas, and what should we do?",
-               "Scan every category and region for anything unusual.",
-               "Is the Austin store part of the problem?",
-               "What if each store could ship 1,200 units a week?",
-               "How is knitwear doing in New York?"]
+# Each example is aimed at one library. The model still chooses the tools, so it may call others too.
+SUGGESTIONS = [{"q": "Why did outerwear sales drop in Texas, and what should we do?", "libs": "all tools"},
+               {"q": "Scan every category and region for anything unusual.", "libs": "cuDF"},
+               {"q": "Which stores and which shoppers are behind the Texas outerwear drop?", "libs": "cuML"},
+               {"q": "Where did the lost outerwear demand in Houston and Dallas go?", "libs": "cuGraph"},
+               {"q": "What do the supplier contract and promo calendar say about outerwear in November?", "libs": "Nemotron + cuVS"},
+               {"q": "Forecast outerwear for Houston and Dallas for the next four weeks.", "libs": "Kumo"},
+               {"q": "What if each store could ship 1,200 units a week?", "libs": "cuOpt"},
+               {"q": "What does cold-weather apparel mean in our data?", "libs": "Auto-Ontology"}]
 
 
 def make_handler(lab, cpu_times: dict):
@@ -713,7 +898,7 @@ def make_handler(lab, cpu_times: dict):
             elif self.path == "/api/info":
                 info = {"version": __version__, "today": lab.today.strftime("%B %d, %Y"), "rows": lab.rows,
                         "stores": int(len(lab.stores_pd)), "states": sorted(set(lab.stores_pd["state"])),
-                        "categories": len(lab.groups), "engine": lab.engine, "rail": RAIL,
+                        "categories": len(lab.groups), "engine": lab.engine, "load_seconds": lab.load_seconds, "rail": RAIL,
                         "suggestions": SUGGESTIONS, "cpu_times": cpu_times}
                 self._send(200, json.dumps(info).encode(), "application/json")
             else:
@@ -758,7 +943,7 @@ def make_handler(lab, cpu_times: dict):
     return Handler
 
 
-def serve(lab, host: str = "127.0.0.1", port: int = 8000, cpu_times: dict | None = None):
+def serve(lab, host: str = "127.0.0.1", port: int = 8050, cpu_times: dict | None = None):
     httpd = ThreadingHTTPServer((host, port), make_handler(lab, cpu_times or {}))
     print(f"Merchandising agent ready on http://{host}:{port}  ({lab.rows:,} sales rows up to {lab.today:%b %d, %Y})")
     try:
@@ -772,32 +957,170 @@ def serve(lab, host: str = "127.0.0.1", port: int = 8000, cpu_times: dict | None
 # 5. Start
 # ==================================================================================================
 
-def record_cpu(lab_dir):
-    """Time the cuDF tools on pandas, with the same code, and save the seconds for the screen to show."""
+def record_cpu(lab_dir: str):
+    """Time the data steps on the CPU (pandas, scikit-learn, NetworkX) and save the seconds for the screen to show."""
     print("Loading the lab with pandas (this takes a while and several GB of memory)...")
     lab = Lab(lab_dir, engine="cpu")
-    times = {}
+    times = {"load": lab.load_seconds}
+    print(f"  load and join: {times['load']}s on CPU")
     for name, call in [("scan_anomalies", lambda: scan_anomalies(lab)),
-                       ("measure_sales", lambda: measure_sales(lab, "outerwear", state="TX"))]:
+                       ("measure_sales", lambda: measure_sales(lab, "outerwear", state="TX")),
+                       ("explain_drivers", lambda: explain_drivers(lab, "outerwear", state="TX")),
+                       ("trace_demand", lambda: trace_demand(lab, "outerwear", state="TX"))]:
         t0 = time.time()
-        call()
+        try:
+            call()
+        except ImportError as e:            # scikit-learn, or NetworkX with SciPy, is not installed
+            print(f"  {name}: skipped ({e}). Install scikit-learn, networkx and scipy to time this step.")
+            continue
         times[name] = round(time.time() - t0, 2)
         print(f"  {name}: {times[name]}s on CPU")
     (lab.akf.ART / "app_cpu_times.json").write_text(json.dumps(times, indent=2))
     print("Saved to artifacts/app_cpu_times.json")
 
 
+PREPARE = [("00", ["transactions.parquet", "articles.parquet", "stores.parquet", "customers.parquet", "inventory.parquet"]),
+           ("01", ["level1_naive_change.json"]),
+           ("02", ["outerwear_definition.json"]),
+           ("03", ["doc_chunks.parquet", "doc_embeddings.npy"]),
+           ("04", ["level4_demand_shift.json"]),
+           ("05", ["forecast_daily.parquet", "forecast_weekly.parquet", "level5_forecast.json"]),
+           ("06", ["level6_inputs.json"])]
+
+
+PREPARE_KEYS = '''# Added by --prepare: the "paste your key" prompts read the environment instead
+import getpass as _getpass
+import os as _os
+
+
+def _key_from_environment(prompt="", *args, **kwargs):
+    text = str(prompt).lower()
+    for word, name in (("kaggle", "KAGGLE_API_TOKEN"), ("ontology", "AUTO_ONTOLOGY_API_TOKEN"), ("nvidia", "NVIDIA_API_KEY")):
+        if word in text:
+            return _os.environ.get(name, "")
+    return ""
+
+
+_getpass.getpass = _key_from_environment
+'''
+
+
+def _installed(module):
+    try:
+        return importlib.util.find_spec(module) is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def _cell_errors(path):
+    """[(cell number, error)] for every cell that failed in an executed notebook."""
+    try:
+        cells = json.loads(Path(path).read_text())["cells"]
+    except (OSError, ValueError, KeyError):
+        return []
+    return [(i, f"{o.get('ename')}: {str(o.get('evalue'))[:200]}")          # i counts from 1 in the original: cell 0 is the added one
+            for i, c in enumerate(cells) for o in c.get("outputs", []) if o.get("output_type") == "error"]
+
+
+def prepare(parser, lab_dir):
+    """Run the lab's notebooks 00 to 06 in order, starting at the first one whose results are missing."""
+    lab_dir = Path(lab_dir).expanduser().resolve()
+    art = lab_dir / "artifacts"
+    books = []
+    for prefix, files in PREPARE:
+        found = sorted(lab_dir.glob(prefix + "_*.ipynb"))
+        if not found:
+            parser.error(f"There is no notebook {prefix}_*.ipynb in {lab_dir}. Point --lab at the lab folder.")
+        books.append((found[0], files))
+    first = next((i for i, (_, files) in enumerate(books) if not all((art / f).exists() for f in files)), None)
+    if first is None:
+        print("Prepare: the results of notebooks 00 to 06 are already there. Nothing to run.")
+        return
+    todo = books[first:]                      # a notebook reads what the earlier ones saved, so everything after it runs again
+
+    problems = []
+    if not os.getenv("NVIDIA_API_KEY"):
+        problems.append("NVIDIA_API_KEY is not set. Get a key at https://build.nvidia.com and export it.")
+    if first == 0 and not os.getenv("KAGGLE_API_TOKEN"):
+        problems.append("KAGGLE_API_TOKEN is not set. Notebook 00 downloads the H&M data from Kaggle with it.")
+    if first <= 5:                            # notebook 05 will run, and it needs Kumo-Forecast
+        kumo = Path(os.getenv("KUMO_FORECAST_DIR", Path.home() / "Kumo-TS" / "Kumo-Forecast")).expanduser()
+        if not (kumo / ".venv" / "bin" / "python").exists() and not _installed("sdk.forecasting"):
+            problems.append(f"Kumo-Forecast was not found at {kumo}. Do the one-time setup at the top of notebook 05, or set KUMO_FORECAST_DIR.")
+    for module in ("nbconvert", "ipykernel"):
+        if not _installed(module):
+            problems.append(f"{module} is not installed in this environment (pip install nbconvert ipykernel).")
+    if problems:
+        parser.error("--prepare cannot start:\n  - " + "\n  - ".join(problems))
+    if first <= 2 and not os.getenv("AUTO_ONTOLOGY_API_TOKEN"):
+        print("Note: AUTO_ONTOLOGY_API_TOKEN is not set, so notebook 02 applies the contract rule with DuckDB instead of Auto-Ontology.")
+
+    # Run each notebook with this Python, whatever kernel name the notebook file carries
+    runs = art / "prepare_runs"
+    spec = runs / "kernels" / "akf-prepare"
+    spec.mkdir(parents=True, exist_ok=True)
+    (spec / "kernel.json").write_text(json.dumps({"argv": [sys.executable, "-m", "ipykernel_launcher", "-f", "{connection_file}"],
+                                                  "display_name": "akf-prepare", "language": "python"}))
+    env = dict(os.environ, JUPYTER_PATH=os.pathsep.join(filter(None, [str(runs), os.environ.get("JUPYTER_PATH")])))
+    print(f"Prepare: running {len(todo)} notebook(s), from {todo[0][0].name}. This takes a long time; each one prints a line when it is done.")
+    started = time.time()
+    for n, (book, files) in enumerate(todo, 1):
+        nb = json.loads(book.read_text())
+        cell = {"cell_type": "code", "metadata": {}, "execution_count": None, "outputs": [], "source": PREPARE_KEYS.splitlines(keepends=True)}
+        if nb.get("nbformat_minor", 0) >= 5:
+            cell["id"] = "akf-prepare-keys"
+        nb["cells"].insert(0, cell)
+        temp = lab_dir / f".prepare_{book.name}"          # next to the original, so the notebook's relative paths still work
+        temp.write_text(json.dumps(nb))
+        for f in files:                                   # so a file left by an earlier run cannot pass for this run's result
+            (art / f).unlink(missing_ok=True)
+        print(f"[{n}/{len(todo)}] {book.name} ...", flush=True)
+        t0 = time.time()
+        try:
+            done = subprocess.run([sys.executable, "-m", "nbconvert", "--to", "notebook", "--execute", "--allow-errors",
+                                   "--ExecutePreprocessor.timeout=-1", "--ExecutePreprocessor.kernel_name=akf-prepare",
+                                   "--output", book.stem, "--output-dir", str(runs), str(temp)], cwd=lab_dir, env=env)
+        finally:
+            temp.unlink(missing_ok=True)
+        errors = _cell_errors(runs / book.name)
+        missing = [f for f in files if not (art / f).exists()]
+        if done.returncode != 0 or missing:
+            print(f"\n{book.name} did not finish: " + (f"it did not save {', '.join(missing)}." if missing else "the notebook could not be run."))
+            for i, error in errors[:3]:
+                print(f"  cell {i}: {error}")
+            print(f"The run, with every cell's output, is saved as artifacts/prepare_runs/{book.name}.\n"
+                  "Fix the cause and run --prepare again. It continues from this notebook.")
+            sys.exit(1)
+        print(f"      done in {(time.time() - t0) / 60:.1f} min"
+              + (f". {len(errors)} cell(s) in optional parts failed (see artifacts/prepare_runs/{book.name}); the results it must save are there." if errors else "."), flush=True)
+    print(f"Prepare: finished in {(time.time() - started) / 60:.0f} min.")
+
+
+def check_port(parser, host, port):
+    """Stop before the slow data load if the port is taken."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind((host, port))
+        except OSError:
+            parser.error(f"Port {port} is already in use. Stop what is using it, or pick another one with --port.")
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description="Interactive merchandising agent on the Agent Knowledge Foundation lab.")
     p.add_argument("--lab", default=os.getenv("AKF_LAB_DIR", str(PAGE.parent)), help="the lab folder: holds akf.py and artifacts/")
     p.add_argument("--host", default="127.0.0.1")
-    p.add_argument("--port", type=int, default=8000)
-    p.add_argument("--record-cpu", action="store_true", help="time the cuDF tools on pandas once, then exit")
+    p.add_argument("--port", type=int, default=8050)
+    p.add_argument("--record-cpu", action="store_true", help="time the data steps on the CPU once, then exit")
+    p.add_argument("--prepare", action="store_true", help="first run the lab's notebooks 00-06 if their results are missing")
     a = p.parse_args(argv)
     if a.record_cpu:
         return record_cpu(a.lab)
     if not PAGE.exists():
         p.error(f"index.html must sit next to app.py ({PAGE.parent})")
+    check_port(p, a.host, a.port)
+    if a.prepare:
+        prepare(p, a.lab)
     print("Loading the lab on the GPU...")
     lab = Lab(a.lab)
     saved = lab.akf.ART / "app_cpu_times.json"
