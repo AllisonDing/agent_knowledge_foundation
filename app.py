@@ -10,7 +10,8 @@ set. If app.py and index.html sit inside the lab folder, `python app.py` is enou
 
     python app.py --lab PATH --prepare
 
-runs notebooks 00-06 for you first, unattended, when their results are missing, and then starts the app.
+runs notebooks 00-06 for you, unattended, when their results are missing, and then exits. It does not
+start the app: run `python app.py --lab PATH` afterwards.
 Keys come from the environment (NVIDIA_API_KEY, KAGGLE_API_TOKEN, optionally AUTO_ONTOLOGY_API_TOKEN), and
 the one-time Kumo-Forecast setup from notebook 05 must already be done. It continues where it stopped.
 
@@ -19,6 +20,13 @@ the one-time Kumo-Forecast setup from notebook 05 must already be done. It conti
 loads the same tables with pandas and times the data steps on the CPU (pandas, scikit-learn, NetworkX),
 so the screen can show each step's CPU time next to its GPU time. Run it once; it is slow and needs
 several GB of memory. scikit-learn, networkx and scipy must be installed for the last two steps.
+
+    python app.py --lab PATH --scale 2 --record-cpu
+    python app.py --lab PATH --scale 2
+
+benchmark on a larger dataset: every sale is copied N times, each copy for a new set of shoppers, so
+rows and shoppers both grow N times. CPU times are kept per scale. Unit counts on the screen are then
+N times the real ones; percentages are unchanged.
 
 How it fits together:
   1. Lab     loads the lab's tables once (cuDF) and turns names such as "outerwear" or "Texas" into data filters
@@ -62,7 +70,7 @@ def to_pd(x):
 
 
 class Lab:
-    def __init__(self, lab_dir, engine: str = "gpu"):
+    def __init__(self, lab_dir, engine: str = "gpu", scale: int = 1):
         lab_dir = Path(lab_dir).expanduser().resolve()
         if not (lab_dir / "akf.py").exists():
             raise FileNotFoundError(f"{lab_dir} has no akf.py. Point --lab at the lab folder.")
@@ -70,7 +78,7 @@ class Lab:
             sys.path.insert(0, str(lab_dir))
         import akf
 
-        self.akf, self.engine, self.dir = akf, engine, lab_dir
+        self.akf, self.engine, self.dir, self.scale = akf, engine, lab_dir, max(1, int(scale))
         if engine == "gpu":
             try:                        # Load cuVS before cuDF. Where conda and pip CUDA packages are mixed, cuDF
                 import cuvs.neighbors   # can load an older nvJitLink first, and cuVS and cuGraph then fail to import.
@@ -85,6 +93,10 @@ class Lab:
         tx = xdf.read_parquet(akf.ART / "transactions.parquet",
                               columns=["t_dat", "week", "customer_idx", "article_id", "store_id"])
         tx = tx[tx["t_dat"] <= self.today]                 # the story only knows what happened up to "today"
+        if self.scale > 1:      # benchmark mode: copy every sale for new shoppers, so rows and shoppers both grow
+            shoppers = int(tx["customer_idx"].max()) + 1
+            tx = xdf.concat([tx.assign(customer_idx=(tx["customer_idx"] + k * shoppers).astype("int32"))
+                             for k in range(self.scale)], ignore_index=True)
         articles = xdf.read_parquet(akf.ART / "articles.parquet",
                                     columns=["article_id", "product_type_name", "garment_group_name"])
         stores = xdf.read_parquet(akf.ART / "stores.parquet")
@@ -219,12 +231,13 @@ def scan_anomalies(lab, weeks: int = 6):
     # Small from here on (weeks x states x categories), so the scoring is plain pandas on either engine
     units = wk.pivot_table(index="week", columns=["garment_group_name", "state"], values="units", fill_value=0).sort_index()
     base = units.iloc[:-weeks].mean()
-    units, base = units.loc[:, base >= 150], base[base >= 150]          # tiny series are too noisy to score
+    floor = 150 * lab.scale                                             # copied data: same series as unscaled
+    units, base = units.loc[:, base >= floor], base[base >= floor]      # tiny series are too noisy to score
     index = units / base                                                # each state: its own earlier level = 1
     typical = index.T.groupby(level="garment_group_name").median().T    # the typical state, per category and week
     rel = index.div(typical, axis=1, level="garment_group_name")        # seasonality and chain-wide moves cancel out
     before, scan = rel.iloc[:-weeks], rel.iloc[-weeks:]
-    noise = pd.concat([before.std(), (1 / base) ** 0.5], axis=1).max(axis=1)      # never below the noise of counting
+    noise = pd.concat([before.std(), (lab.scale / base) ** 0.5], axis=1).max(axis=1)      # never below the noise of counting (copies add no information)
     z = (scan - before.mean()) / noise
     hot = z.where(z.abs() > 3)
     out = pd.DataFrame({"pct": (rel.iloc[-WINDOW_WEEKS:].mean() / before.mean() - 1) * 100,
@@ -658,7 +671,7 @@ def forecast_demand(lab, category: str = "outerwear", state: str | None = None, 
     saved, accuracy, model_seconds = lab.akf.ART / "forecast_daily.parquet", None, 0.0
     if cat["certified"] and saved.exists() and weeks <= 4:
         f = pd.read_parquet(saved)
-        fc = f[f["series"] == "forecast"].set_index("date")[list(daily.columns)].iloc[:weeks * 7]
+        fc = f[f["series"] == "forecast"].set_index("date")[list(daily.columns)].iloc[:weeks * 7] * lab.scale
         source = "saved by notebook 05"
         if (lab.akf.ART / "level5_forecast.json").exists():
             j = lab.akf.load_json("level5_forecast.json")
@@ -898,7 +911,7 @@ def make_handler(lab, cpu_times: dict):
             elif self.path == "/api/info":
                 info = {"version": __version__, "today": lab.today.strftime("%B %d, %Y"), "rows": lab.rows,
                         "stores": int(len(lab.stores_pd)), "states": sorted(set(lab.stores_pd["state"])),
-                        "categories": len(lab.groups), "engine": lab.engine, "load_seconds": lab.load_seconds, "rail": RAIL,
+                        "categories": len(lab.groups), "engine": lab.engine, "scale": lab.scale, "load_seconds": lab.load_seconds, "rail": RAIL,
                         "suggestions": SUGGESTIONS, "cpu_times": cpu_times}
                 self._send(200, json.dumps(info).encode(), "application/json")
             else:
@@ -945,7 +958,8 @@ def make_handler(lab, cpu_times: dict):
 
 def serve(lab, host: str = "127.0.0.1", port: int = 8050, cpu_times: dict | None = None):
     httpd = ThreadingHTTPServer((host, port), make_handler(lab, cpu_times or {}))
-    print(f"Merchandising agent ready on http://{host}:{port}  ({lab.rows:,} sales rows up to {lab.today:%b %d, %Y})")
+    print(f"Merchandising agent ready on http://{host}:{port}  ({lab.rows:,} sales rows up to {lab.today:%b %d, %Y}"
+          + (f", data copied {lab.scale}x" if lab.scale > 1 else "") + ")")
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
@@ -957,10 +971,15 @@ def serve(lab, host: str = "127.0.0.1", port: int = 8050, cpu_times: dict | None
 # 5. Start
 # ==================================================================================================
 
-def record_cpu(lab_dir: str):
+def cpu_file(lab):
+    """Where the CPU times for this data size are kept: one file per --scale."""
+    return lab.akf.ART / ("app_cpu_times.json" if lab.scale == 1 else f"app_cpu_times_x{lab.scale}.json")
+
+
+def record_cpu(lab_dir: str, scale: int = 1):
     """Time the data steps on the CPU (pandas, scikit-learn, NetworkX) and save the seconds for the screen to show."""
     print("Loading the lab with pandas (this takes a while and several GB of memory)...")
-    lab = Lab(lab_dir, engine="cpu")
+    lab = Lab(lab_dir, engine="cpu", scale=scale)
     times = {"load": lab.load_seconds}
     print(f"  load and join: {times['load']}s on CPU")
     for name, call in [("scan_anomalies", lambda: scan_anomalies(lab)),
@@ -975,8 +994,8 @@ def record_cpu(lab_dir: str):
             continue
         times[name] = round(time.time() - t0, 2)
         print(f"  {name}: {times[name]}s on CPU")
-    (lab.akf.ART / "app_cpu_times.json").write_text(json.dumps(times, indent=2))
-    print("Saved to artifacts/app_cpu_times.json")
+    cpu_file(lab).write_text(json.dumps(times, indent=2))
+    print(f"Saved to artifacts/{cpu_file(lab).name}")
 
 
 PREPARE = [("00", ["transactions.parquet", "articles.parquet", "stores.parquet", "customers.parquet", "inventory.parquet"]),
@@ -1002,6 +1021,10 @@ def _key_from_environment(prompt="", *args, **kwargs):
 
 
 _getpass.getpass = _key_from_environment
+try:        # Jupyter puts its own prompt back before every cell, so the kernel needs the same answer
+    get_ipython().kernel.getpass = _key_from_environment
+except Exception:
+    pass
 '''
 
 
@@ -1112,18 +1135,19 @@ def main(argv=None):
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8050)
     p.add_argument("--record-cpu", action="store_true", help="time the data steps on the CPU once, then exit")
-    p.add_argument("--prepare", action="store_true", help="first run the lab's notebooks 00-06 if their results are missing")
+    p.add_argument("--prepare", action="store_true", help="run the lab's notebooks 00-06 if their results are missing, then exit")
+    p.add_argument("--scale", type=int, default=1, help="benchmark mode: copy the sales N times (new shoppers each time), for example 2 or 3")
     a = p.parse_args(argv)
+    if a.prepare:                       # prepare only: run the notebooks, then stop. Start the app with a second command.
+        return prepare(p, a.lab)
     if a.record_cpu:
-        return record_cpu(a.lab)
+        return record_cpu(a.lab, a.scale)
     if not PAGE.exists():
         p.error(f"index.html must sit next to app.py ({PAGE.parent})")
     check_port(p, a.host, a.port)
-    if a.prepare:
-        prepare(p, a.lab)
     print("Loading the lab on the GPU...")
-    lab = Lab(a.lab)
-    saved = lab.akf.ART / "app_cpu_times.json"
+    lab = Lab(a.lab, scale=a.scale)
+    saved = cpu_file(lab)
     serve(lab, a.host, a.port, json.loads(saved.read_text()) if saved.exists() else {})
 
 

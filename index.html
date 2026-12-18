@@ -556,7 +556,7 @@ async function ask(text){
 async function boot(){
   try { INFO = REPLAY ? REPLAY.info : await (await fetch('/api/info')).json(); }
   catch (e) { $('#trace').innerHTML = `<div class="empty"><h1>The agent is not reachable.</h1><p>Start it with <code>python -m akf_agent serve --lab /path/to/lab</code> and reload this page.</p></div>`; return; }
-  $('#status').innerHTML = `<i class="live"></i>${REPLAY ? 'Replay' : 'Live'} · ${fmt(INFO.rows)} sales rows · ${INFO.stores} stores in ${INFO.states.length} states · today is ${esc(INFO.today)}`;
+  $('#status').innerHTML = `<i class="live"></i>${REPLAY ? 'Replay' : 'Live'} · ${fmt(INFO.rows)} sales rows${INFO.scale > 1 ? ` (data copied ${INFO.scale}×)` : ''} · ${INFO.stores} stores in ${INFO.states.length} states · today is ${esc(INFO.today)}`;
   $('#tools').innerHTML = INFO.rail.map(r => `<div class="tool" id="tool-${r.key}"><em></em><b>${esc(r.title)}</b><span>${esc(r.lib)}</span></div>`).join('');
   $('#try').insertAdjacentHTML('beforeend', INFO.suggestions.map(x => `<button type="button" class="qchip" data-q="${esc(x.q)}" title="Aimed at ${esc(x.libs)}. The agent still chooses the tools.">${esc(x.q)}<em>${esc(x.libs)}</em></button>`).join(''));
   $('#trace').innerHTML = `<div class="empty"><h1>Ask a question. <span>Watch the agent choose its tools.</span></h1><p>Each tool the agent calls appears here with what it ran, what it found and how long it took. The answer appears on the right.</p></div>`;

@@ -66,6 +66,10 @@ H&M keeps going after the story's "today" (Nov 17, 2019), so notebook 05 scores 
    python app.py --lab . --prepare
    python app.py --lab . --record-cpu
    python app.py --lab . --port 8050
+
+   python app.py --lab . --scale 2 --record-cpu
+   python app.py --lab . --scale 2
+
    ```
 
 Model IDs and endpoints live at the top of `akf.py`. Override them with environment variables (`AKF_LLM_MODEL`, `AKF_EMBED_MODEL`, `AKF_RERANK_MODEL`, `AKF_PARSE_MODEL`) if they change.
